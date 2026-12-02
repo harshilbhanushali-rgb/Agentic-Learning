@@ -139,6 +139,13 @@ def plan_schema() -> dict:
 
 # -- plan --------------------------------------------------------------------------------
 
+def loaded_people(pool) -> list[str]:
+    """Whose exchanges are in this Brain at all, whoever the CSM ticked. ["Naren"] on a Brain
+    that holds only him."""
+    keys = {experts.expert_of(p.get("scenario_key")) for p in getattr(pool, "pairs", ())}
+    return [experts.name_of(k) for k in experts.in_order(keys or {experts.NAREN})]
+
+
 def consulted_people(pool) -> list[str]:
     """Whose calls this question can draw on: the people whose exchanges are in the pool,
     narrowed to whom the CSM chose to consult. ["Naren"] on a Brain that holds only him."""
@@ -147,7 +154,7 @@ def consulted_people(pool) -> list[str]:
     if chosen is not None:
         keys &= set(chosen)
     keys = keys or {experts.NAREN}
-    return [experts.name_of(k) for k in sorted(keys, key=lambda k: (k != experts.NAREN, k))]
+    return [experts.name_of(k) for k in experts.in_order(keys)]
 
 
 def _plan_intro(people: list[str]) -> list[str]:
@@ -740,7 +747,8 @@ async def respond(message: str, turns, pool: RetrievalPool, gateway, *, embed_qu
 
 async def _respond(message: str, turns, pool: RetrievalPool, gateway, *, embed_query,
                    label_for, playbook_for, scenarios_for, time_left) -> dict:
-    the_plan = await plan(message, turns, gateway, consulted_people(pool))
+    people = consulted_people(pool)
+    the_plan = await plan(message, turns, gateway, people)
     kind = the_plan["kind"]
 
     if kind in (TOPICS, FREQUENCY) and scenarios_for is not None:
@@ -757,10 +765,18 @@ async def _respond(message: str, turns, pool: RetrievalPool, gateway, *, embed_q
         return _echo({"outcome": answering.CLARIFY,
                       "question": the_plan["reply"] or CONVERSATION_FALLBACK,
                       "conversational": True}, message, the_plan, searched=False)
-    if kind == OUT_OF_SCOPE:
-        return _echo(answering.decline_without_search(answering.OUT_OF_SCOPE), message,
+    if kind == OUT_OF_SCOPE and people == ["Naren"]:
+        return _echo(answering.out_of_scope_decline(loaded_people(pool), people), message,
                      the_plan)
-    if kind == FROM_CONVERSATION:
+    if kind == OUT_OF_SCOPE:
+        # SEARCHED BEFORE DECLINING when anyone but Naren is consulted (2026-12-03). Their
+        # calls are largely about Joveo's products, so "not about client work" is the call a
+        # planner most often gets wrong there, and a wrong decline is a dead end while a
+        # search that finds nothing is still a decline -- the writer's. Costs one search and
+        # one writer call on a message that really is off-topic. The plan's kind stays
+        # `out_of_scope` in the echo, so a log says the planner judged it so.
+        the_plan = {**fallback_plan(message), "kind": OUT_OF_SCOPE}
+    elif kind == FROM_CONVERSATION:
         carried_pairs, carried_playbooks = carried_material(turns, pool, playbook_for)
         if carried_pairs or carried_playbooks:
             # Searched on the planner's backup searches (the message if it wrote none), but

@@ -38,6 +38,31 @@ def is_naren(scenario_key: str | None) -> bool:
     return expert_of(scenario_key) == NAREN
 
 
+def join_names(names) -> str:
+    """"Naren", "Naren and Paul", "Naren, Prateek and Paul"."""
+    names = list(names)
+    if not names:
+        return ""
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def in_order(keys) -> list[str]:
+    """Expert keys Naren first, then alphabetically -- the one order every list uses."""
+    return sorted(set(keys), key=lambda k: (k != NAREN, k))
+
+
+def roster(pairs) -> list[dict]:
+    """Who is in this Brain and how many answerable exchanges each has, Naren first --
+    what GET /experts reports and the site builds its "Answer from" chips from (B3,
+    2026-12-03). Read off the loaded pool, so it can never name someone whose calls this
+    process cannot search."""
+    counts: dict[str, int] = {}
+    for pair in pairs:
+        key = expert_of(pair.get("scenario_key"))
+        counts[key] = counts.get(key, 0) + 1
+    return [{"key": k, "name": name_of(k), "exchanges": counts[k]} for k in in_order(counts)]
+
+
 # -- whom the CSM chose to consult, for the question being answered (2026-12-02) ----------------
 #
 # The site lets a CSM tick any combination of experts. The choice rides with the request the

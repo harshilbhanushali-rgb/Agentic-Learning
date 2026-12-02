@@ -45,7 +45,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from ask_naren import (api, citations, rendering, responding, retrieval,  # noqa: E402
+from ask_naren import (api, citations, experts, rendering, responding, retrieval,  # noqa: E402
                        vector_store, verification)
 from ask_naren.api import admission                    # noqa: E402
 from ask_naren.db import connection_url, is_rds, redacted  # noqa: E402
@@ -696,7 +696,8 @@ async def _run(args) -> int:
         # to fill a database only the deployment can reach. Remove the setting after cutover.
         from ask_naren.db.admin_setup import SetupJobs
         await api.serve(answer, host=args.host, port=args.port, ready=lambda: True,
-                        on_shutdown=_close, verify=verify, setup=SetupJobs.from_env())
+                        on_shutdown=_close, verify=verify, setup=SetupJobs.from_env(),
+                        experts=experts.roster(pool.pairs))
     finally:
         # Covers `--ask`, a startup failure and a bind failure. On Ctrl-C the lifespan
         # shutdown has already run `_close`, and this task is cancelled by then -- which is

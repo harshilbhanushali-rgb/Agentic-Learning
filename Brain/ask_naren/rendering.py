@@ -115,28 +115,40 @@ def frequency(scenarios: list[dict], top_n: int = FREQUENCY_TOP_N) -> dict:
     what clients raise. Ask Naren has no client-facing telemetry to say more than that.
     """
     # Only whom the CSM chose to consult (ask_naren/experts.consulting). Naren's topics are
-    # ranked on support_calls exactly as before; once other experts are in the list, on
-    # call_coverage -- the SHARE of that person's own calls -- because each expert's
-    # support_calls counts a different corpus and raw counts would compare unlike things.
+    # ranked on support_calls exactly as before. With others consulted, EACH PERSON'S LIST IS
+    # RANKED ON ITS OWN and the lists take turns, Naren first (2026-12-03, B2 of the
+    # expert-gaps audit). One ranking on call_coverage -- the share of that person's own calls
+    # -- compared unlike corpora: Paul's 63 calls give each of his topics a large share, and
+    # the top 12 with everyone ticked came out 11 Paul, 1 Prateek, 0 Naren. Taking turns
+    # gives each person a fair share of the list, and someone with fewer topics leaves their
+    # slots to the rest.
     from ask_naren import experts
     chosen = [s for s in scenarios if experts.admits(s["scenario_key"])]
     names = sorted({experts.speaker(s["scenario_key"]) for s in chosen})
     naren_only = names in ([], ["Naren"])
-    ranked = sorted(
-        ({"scenario_key": s["scenario_key"],
-          "description": (s.get("business_description") or "").strip(),
-          "support_calls": s.get("support_calls") or 0,
-          "call_coverage": s.get("call_coverage")}
-         for s in chosen),
-        key=(lambda s: (-s["support_calls"], s["scenario_key"])) if naren_only else
-            (lambda s: (-(s["call_coverage"] or 0), -s["support_calls"], s["scenario_key"])))
+    rows = [{"scenario_key": s["scenario_key"],
+             "description": (s.get("business_description") or "").strip(),
+             "support_calls": s.get("support_calls") or 0,
+             "call_coverage": s.get("call_coverage")}
+            for s in chosen]
+    if naren_only:
+        ranked = sorted(rows, key=lambda s: (-s["support_calls"], s["scenario_key"]))
+    else:
+        lists: dict[str, list[dict]] = {}
+        for row in sorted(rows, key=lambda s: (-(s["call_coverage"] or 0),
+                                               -s["support_calls"], s["scenario_key"])):
+            lists.setdefault(experts.expert_of(row["scenario_key"]), []).append(row)
+        queues = [lists[k] for k in experts.in_order(lists)]
+        ranked = [queue[i] for i in range(max(map(len, queues), default=0))
+                  for queue in queues if i < len(queue)]
     if not naren_only:
-        who = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+        who = experts.join_names(experts.name_of(k) for k in experts.in_order(
+            experts.expert_of(s["scenario_key"]) for s in chosen))
         return {
             "outcome": RENDERED, "kind": FREQUENCY, "scenarios": ranked[:top_n],
             "total": len(ranked),
-            "basis": (f"Ranked by the share of each person's recorded calls a situation was "
-                      f"drawn from ({who}, each counted against their own calls). That is a "
+            "basis": (f"Each person's most frequent situations in turn ({who}), each ranked "
+                      f"by the share of their own recorded calls it was drawn from. That is a "
                       f"fact about these recordings, not about how often clients raise it."),
         }
     return {

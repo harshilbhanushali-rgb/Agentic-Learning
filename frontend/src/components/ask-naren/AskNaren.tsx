@@ -4,14 +4,14 @@ import type { AskNarenDecline, AskNarenResponse } from '@/types';
 import type { ReactNode } from 'react';
 import type { ThreadSummaryJson } from '@/lib/thread';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { N10Mark, PRODUCT_NAME } from '@/components/ask-naren/N10Mark';
 import { SIDEBAR_SLOT_ID } from '@/components/sidebarSlot';
 import { SituationForm } from '@/components/ask-naren/SituationForm';
 import { ConsultPicker } from '@/components/ask-naren/ConsultPicker';
-import { CONSULTABLE, type ExpertKey, consultPayload, loadConsult, saveConsult } from '@/lib/consult';
+import { type ExpertKey, availableFrom, consultPayload, loadConsult, saveConsult } from '@/lib/consult';
 import { TurnActions } from '@/components/ask-naren/TurnActions';
 import { plainAnswer } from '@/components/ask-naren/plainAnswer';
 import { DeclineNotice } from '@/components/ask-naren/DeclineNotice';
@@ -80,15 +80,21 @@ const EMPTY: Conversation = { threadId: null, turns: [], detached: false };
 export function AskNaren({
   user,
   initialThreads,
+  loadedExperts = null,
 }: {
   user: { id: number; name: string };
   initialThreads: ThreadSummaryJson[];
+  /** Expert keys the service reports as loaded (`GET /experts`); null when it could not say. */
+  loadedExperts?: string[] | null;
 }) {
   const [draft, setDraft] = useState('');
+  // Who can be consulted: only who is loaded (B3). One person loaded means no picker at all.
+  const available = useMemo(() => availableFrom(loadedExperts), [loadedExperts]);
+  const picking = available.length > 1;
   // Whom to consult. Everyone until the remembered choice is read, after mount: reading
   // storage during render would differ between server and browser.
-  const [consult, setConsult] = useState<ExpertKey[]>(() => CONSULTABLE.map(e => e.key));
-  useEffect(() => { setConsult(loadConsult()); }, []);
+  const [consult, setConsult] = useState<ExpertKey[]>(() => available);
+  useEffect(() => { setConsult(loadConsult(available)); }, [available]);
   const chooseConsult = (next: ExpertKey[]) => { setConsult(next); saveConsult(next); };
   const [threads, setThreads] = useState(initialThreads);
   const [railStale, setRailStale] = useState(false);
@@ -224,7 +230,7 @@ export function AskNaren({
     setFlash(null);
     setNote(null);
 
-    const r = await api.ask(asked, from.threadId, consultPayload(consult));
+    const r = await api.ask(asked, from.threadId, consultPayload(consult, available));
     if (r.kind === 'signed_out') {
       signInAgain(from.threadId, asked);
       return;
@@ -372,7 +378,9 @@ export function AskNaren({
               </p>
             )}
             <div className="flex w-full flex-col gap-2">
-              <ConsultPicker value={consult} onChange={chooseConsult} disabled={asking !== null} />
+              {picking && (
+                <ConsultPicker value={consult} available={available} onChange={chooseConsult} disabled={asking !== null} />
+              )}
               <SituationForm large value={draft} onChange={setDraft} onSubmit={ask} busy={asking !== null} />
             </div>
             {(help || flash) && <div className="flex w-full flex-col gap-4">{notices}</div>}
@@ -469,7 +477,9 @@ export function AskNaren({
                   {note}
                 </p>
               )}
-              <ConsultPicker value={consult} onChange={chooseConsult} disabled={asking !== null} compact />
+              {picking && (
+                <ConsultPicker value={consult} available={available} onChange={chooseConsult} disabled={asking !== null} compact />
+              )}
               <SituationForm value={draft} onChange={setDraft} onSubmit={ask} busy={asking !== null} />
             </div>
           </>

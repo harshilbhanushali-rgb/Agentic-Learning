@@ -344,7 +344,8 @@ def _require(schema: dict, field: str) -> None:
         required.append(field)
 
 
-def build_prompt(message: str, thread=(), rewrite: bool = False) -> str:
+def build_prompt(message: str, thread=(), rewrite: bool = False,
+                 people: list[str] | None = None) -> str:
     """Intake's prompt. NOT frozen -- unlike the answering prompts (ADR 0001), no measured
     number rests on its wording, and routing accuracy is measured against labelled messages
     rather than asserted in a test. Improve it, then re-measure.
@@ -366,7 +367,15 @@ def build_prompt(message: str, thread=(), rewrite: bool = False) -> str:
     rather than assumed: see `ask-naren/audit/measure_intake_accuracy.py`, which now carries
     `procedure` cases and the negative cases that must NOT route to it. Do not restore the
     old claim without re-running that harness.
+    
+    `people` is whose calls this question is answered from (`composing.consulted_people`).
+    None or ["Naren"] is the prompt as it always was. With anyone else it opens with whose
+    calls they are and narrows `out_of_scope` to messages that are not about client work or
+    Joveo's products at all: Prateek's and Paul's calls are largely about how the products
+    work and are priced, so "a product fact" is answerable there (2026-12-03, B5 of the
+    expert-gaps audit -- the same fix the planner got in 2838a42).
     """
+    experts_too = bool(people) and list(people) != ["Naren"]
     history = []
     if thread:
         history = [
@@ -377,9 +386,10 @@ def build_prompt(message: str, thread=(), rewrite: bool = False) -> str:
         ]
 
     return "\n".join([
+        *([_experts_intro(people)] if experts_too else [
         'You are the intake step of "Ask Naren", an internal Joveo tool that answers a CSM '
         "by finding what Naren said in the closest real client situation from his call "
-        "transcripts.",
+        "transcripts."]),
         "",
         "Decide what should happen to this message from a CSM.",
         "",
@@ -471,10 +481,13 @@ def build_prompt(message: str, thread=(), rewrite: bool = False) -> str:
         "does that compare\". The message contains BOTH the client's words AND the CSM's "
         "own reply to them.",
         "",
+        *([f'  "{OUT_OF_SCOPE}" -- the message is clearly not about client work or Joveo\'s '
+           "products at all. How Joveo's products work, what they do and how they are priced "
+           "are on these calls, so a question about them is not this."] if experts_too else [
         f'  "{OUT_OF_SCOPE}" -- THE CSM is asking YOU for an internal fact about Joveo: a '
         "list price, a contract term, which integrations exist, what a policy says. Naren's "
         "call transcripts are not a product document. Do NOT clarify these; there is nothing "
-        "the CSM could reword that would make them answerable.",
+        "the CSM could reword that would make them answerable."]),
         "",
         *_follow_up_intent(thread),
         "Rules:",
@@ -574,12 +587,13 @@ def build_prompt(message: str, thread=(), rewrite: bool = False) -> str:
         f'is "{PROCEDURE}". Reported speech still counts as a client utterance; a '
         "hypothetical does not.",
         "",
+        *([] if experts_too else [
         "  - A CLIENT asking about Joveo's product is still "
         f'"{REPLY_TO_CLIENT}", not "{OUT_OF_SCOPE}". "Do you guys use WhatsApp for '
         "outreach?\" is a client turn Naren has faced and answered. Only route to "
         f'"{OUT_OF_SCOPE}" when the CSM is asking YOU for the fact, with no client in the '
         "picture.",
-        "",
+        ""]),
         f'  - HAS THE CSM ALREADY REPLIED separates "{CONTRAST_MY_REPLY}" from '
         f'"{REPLY_TO_CLIENT}". "Client said X, what do i say" wants an answer and is '
         f'"{REPLY_TO_CLIENT}". "Client said X, i told them Y, is that right" already has '
@@ -602,6 +616,14 @@ def build_prompt(message: str, thread=(), rewrite: bool = False) -> str:
         "is more useful to a CSM mid-call than being asked for something they thought they "
         "had already given.",
     ])
+
+
+def _experts_intro(people: list[str]) -> str:
+    """Intake's opening line when the calls are not only Naren's: the planner's intro
+    (`composing._plan_intro`), so the two paths describe the same calls the same way."""
+    from ask_naren import composing
+    return " ".join(composing._plan_intro(list(people))).replace(
+        'You plan the lookups for "Ask Naren"', 'You are the intake step of "Ask Naren"', 1)
 
 
 def _follow_up_intent(thread) -> list[str]:
@@ -708,7 +730,8 @@ def _search_rules() -> list[str]:
 
 async def classify(message: str, gateway, *, thread=(), model: str = CHAT_MODEL,
              reasoning_effort: str | None = REASONING_EFFORT,
-             rewrite: bool = False) -> tuple[IntakeDecision, dict]:
+             rewrite: bool = False,
+             people: list[str] | None = None) -> tuple[IntakeDecision, dict]:
     """Decide what happens to `message`. Returns (decision, meta).
 
     `thread` is the conversation so far (issues #15, #16). It is shown to the model for the
@@ -744,7 +767,7 @@ async def classify(message: str, gateway, *, thread=(), model: str = CHAT_MODEL,
     for _ in range(MAX_ATTEMPTS):
         try:
             payload, meta = await gateway.chat_json(
-                build_prompt(message, thread, rewrite=rewrite),
+                build_prompt(message, thread, rewrite=rewrite, people=people),
                 model=model,
                 temperature=TEMPERATURE,
                 max_tokens=MAX_TOKENS,

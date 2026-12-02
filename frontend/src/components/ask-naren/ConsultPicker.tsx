@@ -1,6 +1,6 @@
 'use client';
 
-import { CONSULTABLE, type ExpertKey, consultSummary, toggleConsult } from '@/lib/consult';
+import { ALL, CONSULTABLE, type ExpertKey, consultSummary, toggleConsult } from '@/lib/consult';
 
 /**
  * Whom to answer from, above the question box (2026-12-02). Any combination, as toggle
@@ -10,11 +10,14 @@ import { CONSULTABLE, type ExpertKey, consultSummary, toggleConsult } from '@/li
  */
 export function ConsultPicker({
   value,
+  available = ALL,
   onChange,
   disabled = false,
   compact = false,
 }: {
   value: ExpertKey[];
+  /** Who is loaded in the Brain (B3): a chip for each of them only. */
+  available?: readonly ExpertKey[];
   onChange: (next: ExpertKey[]) => void;
   disabled?: boolean;
   /** The conversation's composer: a size smaller than the empty page's. */
@@ -29,7 +32,7 @@ export function ConsultPicker({
       <span aria-hidden="true" className={`mr-1 font-medium text-ink-2 ${compact ? 'text-[12px]' : 'text-[12.5px]'}`}>
         Answer from
       </span>
-      {CONSULTABLE.map(({ key, name, initials, badge }) => {
+      {CONSULTABLE.filter(e => available.includes(e.key)).map(({ key, name, initials, badge }) => {
         const on = value.includes(key);
         const last = on && value.length === 1;
         return (
@@ -40,7 +43,7 @@ export function ConsultPicker({
             aria-disabled={last || disabled || undefined}
             title={last ? 'Answer from at least one person' : undefined}
             disabled={disabled}
-            onClick={() => { if (!last) onChange(toggleConsult(value, key)); }}
+            onClick={() => { if (!last) onChange(toggleConsult(value, key, available)); }}
             className={[
               'inline-flex items-center rounded-full border font-medium transition-colors duration-fast ease-out-quart',
               'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary',
@@ -69,7 +72,7 @@ export function ConsultPicker({
         );
       })}
       <span className="ml-auto text-[12px] text-ink-placeholder" aria-live="polite">
-        {consultSummary(value)}
+        {consultSummary(value, available)}
       </span>
     </div>
   );

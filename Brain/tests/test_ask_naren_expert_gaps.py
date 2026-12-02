@@ -1,0 +1,225 @@
+"""The places that still assumed a Naren-only Brain after Prateek and Paul were added
+(the audit of 2026-12-03, `docs/superpowers/plans/2026-12-02-expert-brains-prateek-paul.md`).
+
+Each test names the gap it closes (B1 ... B9)."""
+import asyncio
+
+import numpy as np
+
+from ask_naren import answering, composing, experts, retrieval
+
+NAREN_REPLY = "We place the pixel on the thank-you page and test it together."
+PRATEEK_REPLY = "Our primary model, I would say 80% of it, is Gemini."
+
+
+def _mixed_pool():
+    pairs = [
+        {"pair_id": 1, "trigger_text": "where does the pixel go", "response_text": NAREN_REPLY,
+         "call_filename": "naren.txt", "scenario_key": "tracking_pixel"},
+        {"pair_id": 2, "trigger_text": "which llm do you use", "response_text": PRATEEK_REPLY,
+         "call_filename": "prateek.txt", "scenario_key": "prateek:ai_architecture"},
+    ]
+    return retrieval.RetrievalPool(pairs, np.array([[1.0, 0.0], [0.0, 1.0]]))
+
+
+def _naren_pool():
+    pairs = [{"pair_id": 1, "trigger_text": "where does the pixel go",
+              "response_text": NAREN_REPLY, "call_filename": "naren.txt",
+              "scenario_key": "tracking_pixel"}]
+    return retrieval.RetrievalPool(pairs, np.array([[1.0, 0.0]]))
+
+
+class Gateway:
+    def __init__(self, *payloads):
+        self.payloads, self.calls = list(payloads), []
+
+    async def chat_json(self, prompt, **kwargs):
+        self.calls.append(prompt)
+        return self.payloads.pop(0), {}
+
+
+async def _embed(texts):
+    return np.array([[0.0, 1.0] if "llm" in t.lower() else [1.0, 0.0] for t in texts])
+
+
+def _respond(pool, *payloads, message="which LLM do our AI products run on?", consult=None):
+    gw = Gateway(*payloads)
+
+    async def go():
+        with experts.consulting(consult):
+            return await composing.respond(message, (), pool, gw, embed_query=_embed,
+                                           label_for=lambda c: c)
+    return asyncio.run(go()), gw
+
+
+OUT = {"kind": "out_of_scope", "searches": [], "question": "", "reply": ""}
+
+
+# -- B1: the out_of_scope decline ---------------------------------------------------------------
+
+def test_b1_a_naren_only_brain_declines_with_the_text_it_always_had():
+    result, gw = _respond(_naren_pool(), OUT)
+    assert result == {**answering.decline_without_search(answering.OUT_OF_SCOPE),
+                      "intake": result["intake"]}
+    assert len(gw.calls) == 1                                  # the plan, nothing else
+
+
+def test_b1_naren_ticked_alone_is_told_whom_to_tick():
+    result, gw = _respond(_mixed_pool(), OUT, consult=["naren"])
+    assert result["reason"] == "out_of_scope" and len(gw.calls) == 1
+    assert "tick Prateek" in result["message"]
+    assert "Rewording" not in result["message"] and "cannot answer" not in result["message"]
+
+
+def test_b1_with_an_expert_ticked_it_searches_before_declining():
+    written = {"declined": False, "answer": "Mostly Gemini.", "quote": PRATEEK_REPLY,
+               "cited_call": "prateek.txt", "used_calls": ["prateek.txt"]}
+    result, gw = _respond(_mixed_pool(), OUT, written)
+    assert result["outcome"] == "answered"
+    assert result["citation"]["expert"] == "Prateek"
+    assert result["intake"]["plan_kind"] == "out_of_scope"     # the planner's call is kept
+    assert len(gw.calls) == 2
+
+
+def test_b1_the_writer_still_declines_what_really_is_off_topic():
+    declined = {"declined": True, "answer": "", "quote": "", "cited_call": "", "used_calls": []}
+    result, _ = _respond(_mixed_pool(), OUT, declined, message="a recipe for biryani?")
+    assert result["outcome"] == "declined" and result["reason"] == "no_close_match"
+
+
+def test_b1_everyone_loaded_and_ticked_claims_nothing_about_products():
+    msg = answering.out_of_scope_decline(["Naren", "Paul", "Prateek"],
+                                         ["Naren", "Paul", "Prateek"])["message"]
+    assert "Naren, Paul and Prateek" in msg
+    assert "cannot answer" not in msg and "Rewording" not in msg and "tick" not in msg
+
+
+def test_b1_loaded_people_ignores_the_ticks():
+    with experts.consulting(["naren"]):
+        assert composing.loaded_people(_mixed_pool()) == ["Naren", "Prateek"]
+    assert composing.loaded_people(_naren_pool()) == ["Naren"]
+
+
+# -- B5: the legacy intake (only live when COMPOSE is off) ------------------------------------
+
+def test_b5_naren_alone_keeps_the_intake_prompt_it_had():
+    from ask_naren import intake
+    from ask_naren.threads import ThreadTurn
+    turn = ThreadTurn(message="m", outcome="declined", reply="r", scenario_key="",
+                      pair_id=None, call_filename="")
+    for thread in ((), (turn,)):
+        assert (intake.build_prompt("q", thread) == intake.build_prompt("q", thread, people=["Naren"])
+                == intake.build_prompt("q", thread, people=None))
+
+
+def test_b5_with_experts_intake_is_told_product_questions_are_on_the_calls():
+    from ask_naren import intake
+    p = intake.build_prompt("how is the AI interviewer priced?", (),
+                            people=["Naren", "Paul", "Prateek"])
+    assert p.startswith('You are the intake step of "Ask Naren"')
+    assert "Naren, Paul and Prateek" in p and "AI products" in p
+    assert "an internal fact about Joveo" not in p
+    assert "not about client work or Joveo's products at all" in p
+
+
+def test_b5_legacy_path_passes_whom_it_consults_and_words_its_decline():
+    from ask_naren import intake, responding
+    seen = {}
+
+    async def classify(message, gateway, *, thread=(), people=None, **_):
+        seen["people"] = people
+        return intake.IntakeDecision(intent=intake.OUT_OF_SCOPE, retrieval_query="",
+                                     question=""), {}
+
+    async def go(consult):
+        with experts.consulting(consult):
+            return await responding.respond("q", _mixed_pool(), None, embed_query=_embed,
+                                            classify=classify)
+    result = asyncio.run(go(["naren"]))
+    assert seen["people"] is None and "tick Prateek" in result["message"]
+    result = asyncio.run(go(None))
+    assert seen["people"] == ["Naren", "Prateek"] and "tick" not in result["message"]
+
+
+# -- B2: what comes up most, with everyone ticked ---------------------------------------------
+
+def test_b2_each_person_gets_a_fair_share_of_the_list():
+    from ask_naren import rendering
+    rows = ([{"scenario_key": f"naren_{i}", "support_calls": 100 - i, "call_coverage": 0.05}
+             for i in range(10)]
+            + [{"scenario_key": f"paul:p{i}", "support_calls": 20 - i, "call_coverage": 0.3}
+               for i in range(10)]
+            + [{"scenario_key": f"prateek:q{i}", "support_calls": 50 - i,
+                "call_coverage": 0.1} for i in range(2)])
+    keys = [s["scenario_key"] for s in rendering.frequency(rows, top_n=12)["scenarios"]]
+    assert keys[:3] == ["naren_0", "paul:p0", "prateek:q0"]
+    who = [experts.expert_of(k) for k in keys]
+    # Prateek has only two topics; his slots go to the others, who stay even.
+    assert who.count("prateek") == 2 and who.count("naren") == 5 and who.count("paul") == 5
+    # Each person's own order is kept.
+    assert [k for k in keys if k.startswith("naren")] == [f"naren_{i}" for i in range(5)]
+
+
+def test_b2_one_expert_ticked_alone_is_ranked_as_before():
+    from ask_naren import rendering
+    rows = [{"scenario_key": "paul:a", "support_calls": 5, "call_coverage": 0.1},
+            {"scenario_key": "paul:b", "support_calls": 9, "call_coverage": 0.2}]
+    with experts.consulting(["paul"]):
+        out = rendering.frequency(rows)
+    assert [s["scenario_key"] for s in out["scenarios"]] == ["paul:b", "paul:a"]
+
+
+# -- B3: the service says who is loaded --------------------------------------------------------
+
+def test_b3_roster_counts_each_persons_exchanges_naren_first():
+    pairs = [{"scenario_key": "paul:a"}, {"scenario_key": "tracking"},
+             {"scenario_key": "prateek:b"}, {"scenario_key": "paul:c"}]
+    assert experts.roster(pairs) == [
+        {"key": "naren", "name": "Naren", "exchanges": 1},
+        {"key": "paul", "name": "Paul", "exchanges": 2},
+        {"key": "prateek", "name": "Prateek", "exchanges": 1}]
+
+
+def test_b3_get_experts_reports_the_roster_and_takes_no_slot():
+    import httpx
+    from ask_naren import api
+
+    async def answer(situation, thread=()):
+        raise AssertionError("never asked")
+
+    async def get(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                     base_url="http://t") as c:
+            return await c.get("/experts")
+    roster = [{"key": "naren", "name": "Naren", "exchanges": 7}]
+    r = asyncio.run(get(api.build_app(answer, experts=roster)))
+    assert r.status_code == 200 and r.json() == {"experts": roster}
+    r = asyncio.run(get(api.build_app(answer)))
+    assert r.status_code == 404 and r.json() == {"status": "not_configured"}
+
+
+def test_b3_verify_reports_answerable_pairs_per_expert():
+    from ask_naren import verification
+
+    class Store:
+        async def fetch(self, sql):
+            if "current_user" in sql:
+                return [("u", "d", "on", "0.7")]
+            if "kb_pairs" in sql:
+                return [(2, 2, 2, 2, 2)]
+            if "vector_dims" in sql:
+                return [(3, 3)]
+            return []
+
+        async def unretrievable(self, pairs):
+            return [], []
+
+        async def stored_vectors(self, ids):
+            return {str(i): [1, 0, 0] for i in ids}
+
+        async def search(self, vector, k):
+            return [("1", 1.0)]
+    pairs = [{"pair_id": 1, "scenario_key": "tracking"}, {"pair_id": 2, "scenario_key": "paul:x"}]
+    _ok, report = asyncio.run(verification.verify_pgvector(Store(), pairs, database="d",
+                                                           expected_dims=3, sample=0))
+    assert report["answerable_pairs_by_expert"] == {"naren": 1, "paul": 1}

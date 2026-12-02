@@ -1,0 +1,13 @@
+[
+ {"name": "G1 product question, Naren only, then everyone in the same thread",
+  "messages": [
+   {"message": "Tell me about the LLM architecture behind our AI products and how context training works.", "experts": ["naren"]},
+   {"message": "Tell me about the LLM architecture behind our AI products and how context training works.", "experts": null}
+  ]},
+ {"name": "G2 product question, everyone", "messages": ["How is our AI interviewer priced for a client?"]},
+ {"name": "G3 product question, Prateek only", "experts": ["prateek"], "messages": ["Can our AI interviewer switch languages mid-interview?"]},
+ {"name": "G4 off-topic, everyone", "messages": ["What's a good recipe for chicken biryani?"]},
+ {"name": "G5 off-topic, Naren only", "experts": ["naren"], "messages": ["What's a good recipe for chicken biryani?"]},
+ {"name": "G6 what comes up most, everyone", "messages": ["What comes up most often with clients?"]},
+ {"name": "G7 what comes up most, Naren only", "experts": ["naren"], "messages": ["What comes up most often with clients?"]}
+]

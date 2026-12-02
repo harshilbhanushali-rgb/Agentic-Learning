@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { CONSULT_STORAGE_KEY, consultPayload, loadConsult, saveConsult, toggleConsult } from '@/lib/consult';
+import { CONSULT_STORAGE_KEY, availableFrom, consultPayload, consultSummary, loadConsult, saveConsult, toggleConsult } from '@/lib/consult';
 
 afterEach(() => window.localStorage.clear());
 
@@ -33,5 +33,28 @@ describe('the line beside the chips', () => {
     expect(consultSummary(['naren', 'prateek', 'paul'])).toBe('Everyone');
     expect(consultSummary(['paul'])).toBe('Paul only');
     expect(consultSummary(['naren', 'prateek'])).toBe('Naren + Prateek');
+  });
+});
+
+describe('only who the service says is loaded (B3)', () => {
+  it('builds the chips from the service, and everyone the site knows when it cannot ask', () => {
+    expect(availableFrom(['naren'])).toEqual(['naren']);
+    expect(availableFrom(['paul', 'naren', 'someone_new'])).toEqual(['naren', 'paul']);
+    expect(availableFrom(null)).toEqual(['naren', 'prateek', 'paul']);
+    expect(availableFrom([])).toEqual(['naren', 'prateek', 'paul']);
+  });
+
+  it('drops a remembered choice of someone not loaded', () => {
+    saveConsult(['prateek']);
+    expect(loadConsult(['naren', 'paul'])).toEqual(['naren', 'paul']);
+    saveConsult(['prateek', 'paul']);
+    expect(loadConsult(['naren', 'paul'])).toEqual(['paul']);
+  });
+
+  it('everyone loaded ticked is sent as nothing, and summarised as everyone', () => {
+    expect(consultPayload(['naren', 'paul'], ['naren', 'paul'])).toBeUndefined();
+    expect(consultPayload(['naren'], ['naren', 'paul'])).toEqual(['naren']);
+    expect(consultSummary(['naren', 'paul'], ['naren', 'paul'])).toBe('Everyone');
+    expect(toggleConsult(['naren'], 'paul', ['naren', 'paul'])).toEqual(['naren', 'paul']);
   });
 });

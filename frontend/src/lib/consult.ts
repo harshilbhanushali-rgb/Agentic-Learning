@@ -1,6 +1,6 @@
 /**
  * Whom a CSM chooses to consult (2026-12-02): any combination of the experts whose calls are
- * in the Brain. Ticked boxes go to the service as `experts`; all of them ticked is sent as
+ * in the Brain -- as the service reports them (`availableFrom`), since 2026-12-03. Ticked boxes go to the service as `experts`; all of them ticked is sent as
  * nothing at all, which the service reads as "everyone" -- so an expert added to the Brain
  * later is included by default rather than silently left out.
  *
@@ -19,21 +19,34 @@ export type ExpertKey = (typeof CONSULTABLE)[number]['key'];
 
 export const CONSULT_STORAGE_KEY = 'ask-naren-consult';
 
-const ALL: ExpertKey[] = CONSULTABLE.map(e => e.key);
+/** Everyone the site knows how to show, in chip order. */
+export const ALL: ExpertKey[] = CONSULTABLE.map(e => e.key);
 
-function known(keys: unknown): ExpertKey[] {
-  if (!Array.isArray(keys)) return [];
-  return ALL.filter(k => keys.includes(k));
+/**
+ * WHO IS LOADED (B3, 2026-12-03): the experts the service reports from `GET /experts`, as keys
+ * this site can show, in chip order. `null` (the service could not be asked) means everyone
+ * the site knows -- what the picker showed before the service could say. Chips are built from
+ * this, so a Brain without Prateek never offers "Prateek only".
+ */
+export function availableFrom(reported: readonly string[] | null | undefined): ExpertKey[] {
+  if (!reported) return [...ALL];
+  const keys = ALL.filter(k => reported.includes(k));
+  return keys.length ? keys : [...ALL];
 }
 
-/** The remembered choice, or everyone. Never empty. */
-export function loadConsult(): ExpertKey[] {
+function known(keys: unknown, available: readonly ExpertKey[]): ExpertKey[] {
+  if (!Array.isArray(keys)) return [];
+  return available.filter(k => keys.includes(k));
+}
+
+/** The remembered choice among `available`, or everyone available. Never empty. */
+export function loadConsult(available: readonly ExpertKey[] = ALL): ExpertKey[] {
   try {
     const raw = window.localStorage.getItem(CONSULT_STORAGE_KEY);
-    const keys = raw ? known(JSON.parse(raw)) : [];
-    return keys.length ? keys : [...ALL];
+    const keys = raw ? known(JSON.parse(raw), available) : [];
+    return keys.length ? keys : [...available];
   } catch {
-    return [...ALL];
+    return [...available];
   }
 }
 
@@ -45,21 +58,21 @@ export function saveConsult(keys: ExpertKey[]): void {
   }
 }
 
-/** What to send: the ticked keys, or undefined when everyone is ticked. */
-export function consultPayload(keys: ExpertKey[]): ExpertKey[] | undefined {
-  const chosen = known(keys);
-  return chosen.length === 0 || chosen.length === ALL.length ? undefined : chosen;
+/** What to send: the ticked keys, or undefined when everyone available is ticked. */
+export function consultPayload(keys: ExpertKey[], available: readonly ExpertKey[] = ALL): ExpertKey[] | undefined {
+  const chosen = known(keys, available);
+  return chosen.length === 0 || chosen.length === available.length ? undefined : chosen;
 }
 
 /** Tick or untick one expert. The last ticked box cannot be unticked: nobody is not a choice. */
-export function toggleConsult(keys: ExpertKey[], key: ExpertKey): ExpertKey[] {
+export function toggleConsult(keys: ExpertKey[], key: ExpertKey, available: readonly ExpertKey[] = ALL): ExpertKey[] {
   if (keys.includes(key)) return keys.length === 1 ? keys : keys.filter(k => k !== key);
-  return ALL.filter(k => k === key || keys.includes(k));
+  return available.filter(k => k === key || keys.includes(k));
 }
 
 /** "Everyone", "Paul only", or "Naren + Prateek": the line beside the chips. */
-export function consultSummary(keys: ExpertKey[]): string {
-  const names = CONSULTABLE.filter(e => keys.includes(e.key)).map(e => e.name);
-  if (names.length === 0 || names.length === CONSULTABLE.length) return 'Everyone';
+export function consultSummary(keys: ExpertKey[], available: readonly ExpertKey[] = ALL): string {
+  const names = CONSULTABLE.filter(e => available.includes(e.key) && keys.includes(e.key)).map(e => e.name);
+  if (names.length === 0 || names.length === available.length) return 'Everyone';
   return names.length === 1 ? `${names[0]} only` : names.join(' + ');
 }

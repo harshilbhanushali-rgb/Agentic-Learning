@@ -116,6 +116,49 @@ answer's source when the ticks change; Paul has few exchanges (rarely cited); th
 (sink) fix (Deferred section below); Naren's ~75-80 calls since Aug 2026. Merged worktrees
 `../coder-pets-tray-{experts,setup-off,restart,chips}` can be removed.
 
+## Expert-gaps fixes (2026-12-03) -- one PR, one commit per group
+
+The audit of 2026-12-03 found places where code still assumed a Naren-only Brain (B1-B9), plus
+the weak-quote problem (A). The operator asked for all of them in ONE PR with several commits.
+A (the quote rule in `build_write_prompt`) is done and measured by a separate session in the
+same worktree; everything else is here. Measurement and bug-hunt results are appended below
+once run.
+
+### Group 1 -- B1, B2, B3, B5
+
+- **B1, the out-of-scope decline.** `answering.out_of_scope_decline(loaded, consulted)`
+  replaces the fixed text whenever anyone besides Naren is loaded:
+  - a Brain with only Naren: the old text, unchanged;
+  - someone loaded but not ticked: says who, and to tick them;
+  - everyone ticked: asks for the client situation and claims nothing about products.
+  In `composing._respond`, when the planner says `out_of_scope` but someone other than Naren
+  is ticked, the message is SEARCHED anyway and the writer declines if nothing fits (cost:
+  one search and one writer call on a truly off-topic message). The echo keeps
+  `plan_kind: out_of_scope`. Because the stored decline no longer says "cannot answer product
+  questions ... rewording will not help", later turns in the thread are no longer told that.
+  The page's out-of-scope hint (`DeclineNotice.tsx`) dropped "rewording will not help" too.
+- **B2, "what comes up most?" with several people ticked.** `rendering.frequency` ranks each
+  person's topics on their own (share of their own calls) and the lists take turns, Naren
+  first; someone with fewer topics leaves their slots to the others. Naren alone and one
+  expert alone rank as before. The page shows "N of Paul's calls" when the list mixes people.
+- **B3, the picker follows who is loaded.**
+  - Service: `GET /experts` -> `{experts: [{key, name, exchanges}]}` from the loaded pool
+    (`experts.roster`), no slot, no database; `/verify` adds `answerable_pairs_by_expert`.
+  - Site: `ask-naren/page.tsx` asks for it server-side (`src/server/experts.ts`, same host
+    gate as the proxy, 2s timeout, success cached 5 min). Chips only for loaded experts; no
+    picker when one person is loaded; a remembered choice of someone not loaded is dropped.
+    If the service cannot say, the chips are the full set, as before.
+- **B5, the legacy intake (only live with `COMPOSE` off).** `intake.build_prompt(...,
+  people=)`: with anyone besides Naren consulted it opens with the planner's intro and narrows
+  `out_of_scope` to "not about client work or Joveo's products at all". Naren alone: the prompt
+  is byte-identical to before (checked against HEAD for empty and non-empty threads, with and
+  without `rewrite`). Its decline uses B1's message.
+- Tests: `Brain/tests/test_ask_naren_expert_gaps.py`, `frontend/src/server/experts.test.ts`,
+  additions in `consult.test.ts`, `AskNaren.test.tsx`, `RenderedAnswer.test.tsx`.
+- Staging checks: `ask-naren/golden/pr1-naren-only-gaps.json` (no client names), run with
+  `converse.py`, which now takes `experts` per conversation or per message, and the URL from
+  `ASK_NAREN_URL`.
+
 ## Decisions taken (2026-12-01/02)
 
 - **Additive only.** Naren's rows are never changed or deleted; every added row is tagged with its

@@ -20,10 +20,13 @@ from ask_naren.api.routes import router
 def build_app(answerer: Answerer, *, ready: ReadyCheck | None = None,
               on_shutdown: "Callable[[], Awaitable[None]] | None" = None,
               gate: "admission.Admission | None" = None,
-              verify: "Verifier | None" = None, setup=None) -> FastAPI:
+              verify: "Verifier | None" = None, setup=None,
+              experts: "list[dict] | None" = None) -> FastAPI:
     """The FastAPI application. `ready` defaults to always-ready; `verify` (GET /verify) to
     none, which that route reports as 404 `not_configured`; `setup` (the /admin/setup jobs,
-    ask_naren/db/admin_setup.SetupJobs) to none, which makes those routes plain 404s.
+    ask_naren/db/admin_setup.SetupJobs) to none, which makes those routes plain 404s;
+    `experts` (GET /experts, `ask_naren.experts.roster`) to none, which that route reports
+    as 404 `not_configured`.
 
     IT HOLDS ONE PIECE OF STATE: `gate` counts what is in flight and what is queued (issue
     #32), which is unavoidable -- a bound is by definition something remembered between
@@ -49,6 +52,7 @@ def build_app(answerer: Answerer, *, ready: ReadyCheck | None = None,
     app.state.gate = gate if gate is not None else admission.Admission()
     app.state.verify = verify
     app.state.setup = setup
+    app.state.experts = experts
 
     app.include_router(router)
     app.openapi = _without_422(app)

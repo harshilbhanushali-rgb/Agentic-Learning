@@ -64,8 +64,9 @@ def test_most_common_situations_follow_whom_the_csm_consults():
         out = rendering.frequency(rows)
     assert [s["scenario_key"] for s in out["scenarios"]] == ["ats_setup", "tracking_pixel"]
     assert "Naren's recorded calls" in out["basis"]            # unchanged for Naren alone
-    out = rendering.frequency(rows)                               # everyone: share of own calls
-    assert [s["scenario_key"] for s in out["scenarios"]][0] == "paul:knockouts"
+    out = rendering.frequency(rows)                    # everyone: each person's list in turn
+    assert [s["scenario_key"] for s in out["scenarios"]] == ["ats_setup", "paul:knockouts",
+                                                              "tracking_pixel"]
     assert "Naren and Paul" in out["basis"]
 
 

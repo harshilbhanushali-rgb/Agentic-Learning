@@ -3,13 +3,18 @@
 Each response becomes a thread turn by the same rules as frontend/src/lib/thread.ts
 `turnFrom` (answered: citation identifiers; rendered: per-kind anchor; clarify/declined:
 nothing), and the thread is replayed with every next message.
+
+Whom to consult (the site's "Answer from" chips): a conversation may carry `"experts":
+["naren"]`, and a message may be `{"message": "...", "experts": [...]}` to change it for that
+turn. Absent means everyone, which is what the site sends when every chip is ticked.
 """
 import json
+import os
 import sys
 import time
 import urllib.request
 
-URL = "http://127.0.0.1:8787/ask"
+URL = os.environ.get("ASK_NAREN_URL", "http://127.0.0.1:8787") + "/ask"
 REPLIES = {
     "discovery": "Showed what Ask Naren covers.", "frequency": "Showed which situations come up most.",
     "show_exchange": "Showed the real exchange.", "what_happened_next": "Showed how that conversation continued.",
@@ -47,8 +52,11 @@ def turn_from(message, r):
     return base
 
 
-def ask(situation, thread):
-    body = json.dumps({"situation": situation, "thread": thread}).encode()
+def ask(situation, thread, experts=None):
+    payload = {"situation": situation, "thread": thread}
+    if experts:
+        payload["experts"] = experts
+    body = json.dumps(payload).encode()
     req = urllib.request.Request(URL, data=body, headers={"Content-Type": "application/json"})
     t0 = time.time()
     try:
@@ -106,7 +114,8 @@ def summary(r):
     elif k == "call_prep":
         body = "SCENARIOS: " + " | ".join(f"{s['scenario_key']}({s['exchanges']})" for s in r["scenarios"])
     elif k in ("discovery", "frequency"):
-        body = f"{r.get('total')} scenarios: " + ", ".join(s["scenario_key"] for s in r["scenarios"][:6])
+        body = (f"{r.get('total')} scenarios: "
+                + ", ".join(s["scenario_key"] for s in r["scenarios"][:12 if k == "frequency" else 6]))
     else:
         body = json.dumps(r)[:300]
     return head, body
@@ -118,16 +127,20 @@ def main():
     for conv in conversations:
         print(f"\n{'=' * 100}\nCONVERSATION: {conv['name']}\n{'=' * 100}")
         thread = []
-        for n, msg in enumerate(conv["messages"], 1):
-            r, secs = ask(msg, thread)
+        for n, item in enumerate(conv["messages"], 1):
+            msg = item["message"] if isinstance(item, dict) else item
+            experts = (item.get("experts") if isinstance(item, dict) and "experts" in item
+                       else conv.get("experts"))
+            r, secs = ask(msg, thread, experts)
             if "outcome" not in r:
                 print(f"\n[{n}] CSM: {msg}\n   ERROR {r}")
                 log.append({"conv": conv["name"], "message": msg, "response": r})
                 continue
             head, body = summary(r)
-            print(f"\n[{n}] CSM: {msg}\n   -> {head}  ({secs:.1f}s)\n      {body}")
+            print(f"\n[{n}] CSM: {msg}" + (f"  [experts={experts}]" if experts else "")
+                  + f"\n   -> {head}  ({secs:.1f}s)\n      {body}")
             log.append({"conv": conv["name"], "message": msg, "thread_in": list(thread),
-                        "response": r, "seconds": round(secs, 1)})
+                        "experts": experts, "response": r, "seconds": round(secs, 1)})
             thread.append(turn_from(msg, r))
     json.dump(log, open(sys.argv[2], "w", encoding="utf-8"), indent=2)
 

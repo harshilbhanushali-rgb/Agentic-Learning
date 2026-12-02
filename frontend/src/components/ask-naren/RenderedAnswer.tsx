@@ -171,7 +171,10 @@ export function RenderedAnswer({ result }: { result: AskNarenRendered }) {
         </article>
       );
 
-    case 'frequency':
+    case 'frequency': {
+      // With more than one person in the list, each count is against THAT person's calls
+      // (the lists take turns, 2026-12-03), so the count says whose calls it is.
+      const mixed = new Set(result.scenarios.map(s => speakerOf(s.scenario_key))).size > 1;
       return (
         <article className={SHELL}>
           <header className="flex flex-col gap-1">
@@ -196,13 +199,14 @@ export function RenderedAnswer({ result }: { result: AskNarenRendered }) {
                   )}
                 </div>
                 <span className="shrink-0 text-[11px] tabular-nums text-ink-placeholder">
-                  {s.support_calls} calls
+                  {mixed ? `${s.support_calls} of ${speakerOf(s.scenario_key)}’s calls` : `${s.support_calls} calls`}
                 </span>
               </li>
             ))}
           </ol>
         </article>
       );
+    }
 
     case 'show_exchange':
       return (
