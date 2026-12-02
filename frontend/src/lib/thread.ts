@@ -207,7 +207,19 @@ function sizeOf(turns: ThreadTurn[]): number {
  * applications, so a catch-all scenario is worth naming even on a first message.
  */
 export function scenarioLabel(key: string): string {
-  return key.replace(/_/g, ' ');
+  // Another expert's topic keys carry their name as a prefix (`prateek:talent_crm_search`,
+  // Brain/ask_naren/experts.py); a person reads the topic without it.
+  const i = key.indexOf(':');
+  return (i >= 0 ? key.slice(i + 1) : key).replace(/_/g, ' ');
+}
+
+/** Whose words an exchange or play filed under this topic is: the prefix of another
+ *  expert's topic key, else Naren. Mirrors Brain/ask_naren/experts.py `speaker`. */
+export function speakerOf(key: string | undefined): string {
+  const i = (key ?? '').indexOf(':');
+  if (i < 0) return 'Naren';
+  const who = (key as string).slice(0, i);
+  return who.charAt(0).toUpperCase() + who.slice(1);
 }
 
 /**

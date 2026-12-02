@@ -112,12 +112,16 @@ def frequency(scenarios: list[dict], top_n: int = FREQUENCY_TOP_N) -> dict:
     calls talk about it, which is a fact about what was recorded and routed as much as about
     what clients raise. Ask Naren has no client-facing telemetry to say more than that.
     """
+    # Naren's topics only: each expert's support_calls counts THEIR corpus, so ranking one
+    # expert's topics against another's compares two different denominators, and the basis
+    # below promises "Naren's recorded calls".
+    from ask_naren import experts
     ranked = sorted(
         ({"scenario_key": s["scenario_key"],
           "description": (s.get("business_description") or "").strip(),
           "support_calls": s.get("support_calls") or 0,
           "call_coverage": s.get("call_coverage")}
-         for s in scenarios),
+         for s in scenarios if experts.is_naren(s["scenario_key"])),
         key=lambda s: (-s["support_calls"], s["scenario_key"]))
     return {
         "outcome": RENDERED,
@@ -704,8 +708,8 @@ def improve_at_move(asked: str, scenario_key: str, record: dict,
         # Filtering by the same word overlap would be inventing that link.
         "pitfalls": pitfalls(scenario_key, playbook, label_for=label_for)["pitfalls"],
         "basis": ("The recorded criterion for this move, what tends to go wrong around it, "
-                  "and Naren's own words doing it. All of it is on file rather than written "
-                  "for you."),
+                  f"and {_speaker(scenario_key)}'s own words doing it. All of it is on file "
+                  "rather than written for you."),
     }
 
 
@@ -741,12 +745,20 @@ def _norm_words(text: str | None) -> set[str]:
 
 
 def _citation(pair: dict, label_for) -> dict:
+    from ask_naren import experts
     return {
         "label": label_for(pair["call_filename"]) or pair["call_filename"],
         "call_filename": pair["call_filename"],
         "pair_id": pair["pair_id"],
         "scenario_key": pair["scenario_key"],
+        # whose words the quote is (since 2026-12-02 a Brain can hold more than Naren)
+        "expert": experts.speaker(pair["scenario_key"]),
     }
+
+
+def _speaker(scenario_key: str) -> str:
+    from ask_naren import experts
+    return experts.speaker(scenario_key)
 
 
 def _by_key(item: dict) -> str:

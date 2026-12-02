@@ -1,6 +1,6 @@
 import type { AskNarenRendered } from '@/types';
 
-import { scenarioLabel } from '@/lib/thread';
+import { scenarioLabel, speakerOf } from '@/lib/thread';
 
 import { HelpCard } from './HelpCard';
 
@@ -33,8 +33,10 @@ const SHELL = 'flex flex-col gap-5 rounded-2xl rounded-tl-md border border-line-
 const EYEBROW =
   'text-[10px] font-semibold uppercase tracking-[0.06em] text-ink-placeholder';
 
-/** The real client turn and Naren's reply, verbatim. Used by two kinds. */
-function Exchange({ clientSaid, narenReplied }: { clientSaid: string; narenReplied: string }) {
+/** The real client turn and the expert's reply, verbatim. Used by two kinds. `who` is whose
+ *  reply it is (Naren unless the topic belongs to another expert). */
+function Exchange({ clientSaid, narenReplied, who = 'Naren' }:
+  { clientSaid: string; narenReplied: string; who?: string }) {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1">
@@ -42,11 +44,19 @@ function Exchange({ clientSaid, narenReplied }: { clientSaid: string; narenRepli
         <p className="text-[13px] leading-relaxed text-ink-2">{clientSaid}</p>
       </div>
       <div className="flex flex-col gap-1">
-        <span className={EYEBROW}>Naren replied</span>
+        <span className={EYEBROW}>{who} replied</span>
         <p className="text-[13px] leading-relaxed text-ink">{narenReplied}</p>
       </div>
     </div>
   );
+}
+
+/** "Naren’s real calls", or "the real calls of Naren, Paul and Prateek" once other experts'
+ *  topics are listed. */
+function speakersOf(scenarios: { scenario_key: string }[]): string {
+  const names = Array.from(new Set(['Naren', ...scenarios.map((s) => speakerOf(s.scenario_key))]));
+  if (names.length === 1) return 'Naren\u2019s real calls';
+  return `the real calls of ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
 function ScenarioLine({ scenario }: { scenario: { scenario_key: string; description: string } }) {
@@ -127,7 +137,7 @@ export function RenderedAnswer({ result }: { result: AskNarenRendered }) {
           <header className="flex flex-col gap-1">
             <span className={EYEBROW}>What Ask Naren covers</span>
             <p className="text-[13px] text-ink-2">
-              {result.total} situations drawn from Naren&rsquo;s real calls.
+              {result.total} situations drawn from {speakersOf(result.scenarios)}.
             </p>
           </header>
           {/* FLAT WHEN THE GROUPING IS NOT REAL. Every scenario on the live taxonomy
@@ -201,6 +211,7 @@ export function RenderedAnswer({ result }: { result: AskNarenRendered }) {
           <Exchange
             clientSaid={result.exchange.client_said}
             narenReplied={result.exchange.naren_replied}
+            who={result.citation.expert ?? speakerOf(result.citation.scenario_key)}
           />
           <Source label={result.citation.label} />
         </article>
@@ -213,6 +224,7 @@ export function RenderedAnswer({ result }: { result: AskNarenRendered }) {
           <Exchange
             clientSaid={result.exchange.client_said}
             narenReplied={result.exchange.naren_replied}
+            who={result.citation.expert ?? speakerOf(result.citation.scenario_key)}
           />
           {result.is_last ? (
             <p className="border-l-2 border-line pl-4 text-[12px] italic text-ink-placeholder">
@@ -222,7 +234,8 @@ export function RenderedAnswer({ result }: { result: AskNarenRendered }) {
             <div className="flex flex-col gap-4 border-l-2 border-line pl-4">
               <span className={EYEBROW}>Then</span>
               {result.following.map((f, i) => (
-                <Exchange key={i} clientSaid={f.client_said} narenReplied={f.naren_replied} />
+                <Exchange key={i} clientSaid={f.client_said} narenReplied={f.naren_replied}
+                  who={result.citation.expert ?? speakerOf(result.citation.scenario_key)} />
               ))}
             </div>
           )}
@@ -263,7 +276,7 @@ export function RenderedAnswer({ result }: { result: AskNarenRendered }) {
                   {result.nearest.support_calls === 1 ? 'call' : 'calls'}.
                 </>
               ) : (
-                <>, drawn from {result.nearest.support_calls} of Naren&rsquo;s calls.</>
+                <>, drawn from {result.nearest.support_calls} of {speakerOf(result.nearest.scenario_key)}&rsquo;s calls.</>
               )}
             </p>
             {result.match && (
@@ -296,7 +309,7 @@ export function RenderedAnswer({ result }: { result: AskNarenRendered }) {
     case 'sequence':
       return (
         <article className={SHELL}>
-          <ScenarioHeader kind="The order Naren runs it in" scenarioKey={result.scenario_key} />
+          <ScenarioHeader kind={`The order ${speakerOf(result.scenario_key)} runs it in`} scenarioKey={result.scenario_key} />
           <ol className="flex flex-col gap-2">
             {result.steps.map((step, i) => (
               <li key={i} className="flex items-baseline gap-3">
@@ -313,7 +326,7 @@ export function RenderedAnswer({ result }: { result: AskNarenRendered }) {
     case 'phrasing':
       return (
         <article className={SHELL}>
-          <ScenarioHeader kind="How Naren words it" scenarioKey={result.scenario_key} />
+          <ScenarioHeader kind={`How ${speakerOf(result.scenario_key)} words it`} scenarioKey={result.scenario_key} />
           <div className="flex flex-col gap-5">
             {result.phrases.map((p, i) => (
               <div key={i} className="flex flex-col gap-1.5">

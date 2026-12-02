@@ -20,7 +20,7 @@ Evidence for every number here: `Brain/docs/findings/expert-brains-corpus-and-pa
 | 5 Layer C (`ops/expert_layer_c.py`) | done: **20/20** playbooks, 68 moves, 0 collapsed, 44 chat calls | done: **51/51** playbooks, 187 moves, 0 collapsed, 134 chat calls (5 shards, merged) |
 | 6 schema: `expert` column on calls/scenarios/kb_pairs | done on **staging** (added by the loader; `db/schema.sql` carries it) | done on staging |
 | 7 additive loader `ops/add_expert_to_brain.py` | **on staging** 2026-12-02 16:08: 54 topics, 804 exchanges + vectors, 20 playbooks | **on staging**: 316 topics, 6,363 exchanges + vectors (11 skipped: Naren already holds that call+turn), 51 playbooks |
-| 8 Ask Naren names whose answer it is | written, under review | |
+| 8 Ask Naren names whose answer it is | done in code (not deployed): every live prompt, the citation (`expert`), the site's labels; Naren-only prompts byte-identical (checked against the previous commit) | |
 | 9–12 | not started | |
 
 Nothing has been written to any database. Steps 0–5 are committed on `feat/expert-brains`
@@ -52,6 +52,15 @@ checksums of his calls, topics, exchanges, vector ids, playbooks, brain_meta) wa
 before and after every run. Undo: `ops/add_expert_to_brain.py remove --expert X --yes`.
 Vectors all came from the local cache (no embedding spend). A running Ask Naren must be
 restarted to see the experts.
+
+Step 8 as built: the speaker is read off the topic key's prefix (`ask_naren/experts.py`), not
+the new column, so the code is safe on production before production has the column. Every live
+prompt names each reply's speaker; a prompt whose material is all Naren's is unchanged byte for
+byte. Decline texts name the expert when the nearest exchange was theirs. "Most common
+situations" ranks Naren's topics only (each expert's counts are over their own corpus). Left,
+low: the site's stored one-line replies for rendered plays ("Showed the order Naren runs it
+in", `frontend/src/lib/thread.ts` RENDERED_REPLIES) still say Naren for an expert's play; the
+static help/decline copy on the site still says "Naren's calls".
 
 ## Decisions taken (2026-12-01/02)
 
