@@ -155,9 +155,27 @@ once run.
   without `rewrite`). Its decline uses B1's message.
 - Tests: `Brain/tests/test_ask_naren_expert_gaps.py`, `frontend/src/server/experts.test.ts`,
   additions in `consult.test.ts`, `AskNaren.test.tsx`, `RenderedAnswer.test.tsx`.
-- Staging checks: `ask-naren/golden/pr1-naren-only-gaps.json` (no client names), run with
+- Staging checks: `ask-naren/golden/experts-gaps-2026-12-03.json` (group 2, B8), run with
   `converse.py`, which now takes `experts` per conversation or per message, and the URL from
   `ASK_NAREN_URL`.
+
+### Group 2 -- B4, B8
+
+- **B4, naming a person narrows to them.** When more than one person is loaded, the planner's
+  JSON gains `experts`: the people the CSM asks for in particular (`composing.plan_schema`,
+  `build_plan_prompt(..., loaded=)`). `composing.named_in_question` turns that into a consult
+  choice for this question only, applied like the picker and OVER it ("how would Paul handle
+  X" with only Naren ticked is answered from Paul). Naren's name alone narrows nothing -- the
+  tool is called Ask Naren and "how would Naren reply" is how CSMs address it. Only loaded
+  people count. "What does Prateek cover?" lists only his topics. If nothing of a named
+  person's is close, the decline says to ask without naming them (`experts.
+  nothing_consulted_decline(named=True)`). With one person loaded, the planner's prompt and
+  schema are byte-identical to before (checked against HEAD). With several, every planner
+  prompt changes (the field and one line) -- covered by the golden re-measure.
+- **B8, the eval.** `ask-naren/golden/experts-gaps-2026-12-03.json`: the incident question
+  asked bare, bare product questions, runs with only Naren ticked, naming a person, "what
+  comes up most" with everyone; each case states what to `expect`. Documented in
+  `ask-naren/golden/README.md`.
 
 ## Decisions taken (2026-12-01/02)
 

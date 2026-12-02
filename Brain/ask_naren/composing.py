@@ -122,8 +122,9 @@ CONVERSATION_FALLBACK = ("Hi! Describe a client situation, or what a client said
 #: which pipeline produced it.
 INTENT = "composed"
 
-def plan_schema() -> dict:
-    """The planner's JSON schema; `why_search` exists only while `SEARCH_FOR_THE_WHY` is on."""
+def plan_schema(loaded: list[str] | None = None) -> dict:
+    """The planner's JSON schema; `why_search` exists only while `SEARCH_FOR_THE_WHY` is on,
+    and `experts` only when more than one person is loaded (`named_in_question`)."""
     properties = {
         "kind": {"type": "string", "enum": list(KINDS)},
         "searches": {"type": "array", "items": {"type": "string"}, "maxItems": MAX_SEARCHES},
@@ -132,6 +133,9 @@ def plan_schema() -> dict:
     }
     if SEARCH_FOR_THE_WHY:
         properties["why_search"] = {"type": "string"}
+    if loaded and len(loaded) > 1:
+        properties["experts"] = {"type": "array", "items": {"type": "string",
+                                                            "enum": list(loaded)}}
     return {"name": "ask_naren_plan", "strict": True,
             "schema": {"type": "object", "additionalProperties": False,
                        "required": list(properties), "properties": properties}}
@@ -184,8 +188,13 @@ def _plan_intro(people: list[str]) -> list[str]:
     return [line]
 
 
-def build_plan_prompt(message: str, turns, people: list[str] | None = None) -> str:
+def build_plan_prompt(message: str, turns, people: list[str] | None = None,
+                      loaded: list[str] | None = None) -> str:
+    """`people` is whom this question is answered from; `loaded` is everyone in the Brain.
+    With one person loaded (or `loaded` not given), no `experts` field: the prompt Naren's
+    Brain always had."""
     people = people or ["Naren"]
+    naming = bool(loaded) and len(loaded) > 1
     calls = "Naren's calls" if people == ["Naren"] else "these calls"
     source = ("Naren's real client calls" if people == ["Naren"]
               else f"the real client calls of {_names(people)}")
@@ -237,6 +246,9 @@ def build_plan_prompt(message: str, turns, people: list[str] | None = None) -> s
         "For from_conversation, still write the searches you would use if the earlier "
         "material turns out not to be available.",
         "",
+        *([f"`experts`: the people, among {_names(loaded)}, whose calls or approach the CSM "
+           "asks for in particular, as opposed to anyone else's. Empty when the message asks "
+           "for no one in particular.", ""] if naming else []),
         *(["For a situation, also write `why_search`. When the question is about getting a "
            "client results, it is one short search for Naren explaining the reason Joveo's "
            "approach produces that result -- how Joveo measures or optimizes towards it -- not "
@@ -245,7 +257,8 @@ def build_plan_prompt(message: str, turns, people: list[str] | None = None) -> s
         "Respond as JSON: `kind`, `searches` (empty unless kind is situation or "
         "from_conversation), `question` (empty unless kind is clarify), `reply` (empty "
         "unless kind is conversation)"
-        + (", `why_search` (empty unless kind is situation)." if SEARCH_FOR_THE_WHY else "."),
+        + (", `why_search` (empty unless kind is situation)" if SEARCH_FOR_THE_WHY else "")
+        + (", `experts`." if naming else "."),
     ]
     return "\n".join(lines)
 
@@ -272,9 +285,27 @@ def _usable_plan(payload: dict, message: str) -> dict:
     if kind == SITUATION and not searches:
         return fallback_plan(message)
     why = " ".join(str(payload.get("why_search") or "").split())[:MAX_SEARCH_CHARS]
+    named = payload.get("experts")
     return {"kind": kind, "searches": searches, "question": question,
             "reply": str(payload.get("reply") or "").strip(),
-            "why_search": why if SEARCH_FOR_THE_WHY and kind == SITUATION else ""}
+            "why_search": why if SEARCH_FOR_THE_WHY and kind == SITUATION else "",
+            "experts": [str(n) for n in named] if isinstance(named, list) else []}
+
+
+def named_in_question(the_plan: dict, pool) -> frozenset[str] | None:
+    """The expert keys the CSM's question asks for by name (B4, 2026-12-03), or None to
+    leave the ticks as they are.
+
+    APPLIED LIKE THE PICKER, AND OVER IT for this one question: "how would Paul handle X"
+    asked with only Naren ticked is a request for Paul, so it is answered from Paul's calls.
+    Only people loaded in this Brain count. NAREN'S NAME ALONE NARROWS NOTHING: the tool is
+    called Ask Naren, and "how would Naren reply" is how CSMs address it, not a request to
+    leave Prateek and Paul out."""
+    loaded = {experts.expert_of(p.get("scenario_key")) for p in getattr(pool, "pairs", ())}
+    keys = {str(n).strip().lower() for n in the_plan.get("experts") or ()} & loaded
+    if not keys or keys == {experts.NAREN}:
+        return None
+    return frozenset(keys)
 
 
 def with_message(searches: list[str], message: str) -> list[str]:
@@ -292,20 +323,22 @@ def with_message(searches: list[str], message: str) -> list[str]:
     return [*searches, text]
 
 
-async def plan(message: str, turns, gateway, people: list[str] | None = None) -> dict:
+async def plan(message: str, turns, gateway, people: list[str] | None = None,
+               loaded: list[str] | None = None) -> dict:
     """The plan for this message. Never raises: a failed plan is the message searched as is."""
     started = time.perf_counter()
     try:
         payload, meta = await gateway.chat_json(
-            build_plan_prompt(message, turns, people), model=answering.CHAT_MODEL,
+            build_plan_prompt(message, turns, people, loaded), model=answering.CHAT_MODEL,
             reasoning_effort=PLAN_REASONING_EFFORT, temperature=answering.TEMPERATURE,
-            max_tokens=PLAN_MAX_TOKENS, no_cache=True, schema=plan_schema())
+            max_tokens=PLAN_MAX_TOKENS, no_cache=True, schema=plan_schema(loaded))
     except Exception as e:                  # noqa: BLE001 -- see the docstring
         _trace("plan", seconds=time.perf_counter() - started, failed=type(e).__name__)
         return fallback_plan(message)
     the_plan = _usable_plan(payload if isinstance(payload, dict) else {}, message)
     _trace("plan", seconds=time.perf_counter() - started, kind=the_plan["kind"],
-           searches=len(the_plan["searches"]), **_usage(meta))
+           searches=len(the_plan["searches"]), named=the_plan.get("experts") or [],
+           **_usage(meta))
     return the_plan
 
 
@@ -747,8 +780,29 @@ async def respond(message: str, turns, pool: RetrievalPool, gateway, *, embed_qu
 
 async def _respond(message: str, turns, pool: RetrievalPool, gateway, *, embed_query,
                    label_for, playbook_for, scenarios_for, time_left) -> dict:
+    the_plan = await plan(message, turns, gateway, consulted_people(pool), loaded_people(pool))
+    named = named_in_question(the_plan, pool)
+    if named is None:
+        return await _after_plan(message, turns, pool, gateway, the_plan,
+                                 embed_query=embed_query, label_for=label_for,
+                                 playbook_for=playbook_for, scenarios_for=scenarios_for,
+                                 time_left=time_left)
+    with experts.consulting(named):
+        try:
+            return await _after_plan(message, turns, pool, gateway, the_plan,
+                                     embed_query=embed_query, label_for=label_for,
+                                     playbook_for=playbook_for, scenarios_for=scenarios_for,
+                                     time_left=time_left)
+        except experts.NothingConsulted:
+            # Answered HERE, while the named people are still the consult choice: the
+            # route's own handler runs after it is undone and would name the ticks instead.
+            return _echo(experts.nothing_consulted_decline(named=True), message, the_plan)
+
+
+async def _after_plan(message: str, turns, pool: RetrievalPool, gateway, the_plan: dict, *,
+                      embed_query, label_for, playbook_for, scenarios_for, time_left) -> dict:
+    """Everything after the plan, under whichever consult choice applies to this question."""
     people = consulted_people(pool)
-    the_plan = await plan(message, turns, gateway, people)
     kind = the_plan["kind"]
 
     if kind in (TOPICS, FREQUENCY) and scenarios_for is not None:

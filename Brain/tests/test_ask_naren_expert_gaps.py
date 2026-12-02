@@ -223,3 +223,65 @@ def test_b3_verify_reports_answerable_pairs_per_expert():
     _ok, report = asyncio.run(verification.verify_pgvector(Store(), pairs, database="d",
                                                            expected_dims=3, sample=0))
     assert report["answerable_pairs_by_expert"] == {"naren": 1, "paul": 1}
+
+
+# -- B4: naming a person narrows the question to them ------------------------------------------
+
+def test_b4_the_planner_offers_the_field_only_when_several_people_are_loaded():
+    assert "experts" not in composing.plan_schema(["Naren"])["schema"]["properties"]
+    schema = composing.plan_schema(["Naren", "Prateek"])["schema"]
+    assert schema["properties"]["experts"]["items"]["enum"] == ["Naren", "Prateek"]
+    assert "experts" in schema["required"]
+    assert "`experts`" in composing.build_plan_prompt("q", (), ["Naren"], ["Naren", "Prateek"])
+    assert "`experts`" not in composing.build_plan_prompt("q", (), ["Naren"], ["Naren"])
+
+
+def test_b4_a_named_expert_is_searched_alone_even_when_only_naren_is_ticked():
+    plan = {"kind": "situation", "searches": ["where does the pixel go"], "question": "",
+            "reply": "", "experts": ["Prateek"]}
+    written = {"declined": False, "answer": "Gemini, mostly.", "quote": PRATEEK_REPLY,
+               "cited_call": "prateek.txt", "used_calls": []}
+    result, gw = _respond(_mixed_pool(), plan, written, message="how would Prateek put it?",
+                          consult=["naren"])
+    assert result["outcome"] == "answered" and result["citation"]["expert"] == "Prateek"
+    assert NAREN_REPLY not in gw.calls[1]               # Naren's exchange was not searched
+
+
+def test_b4_narens_name_alone_narrows_nothing():
+    pool = _mixed_pool()
+    assert composing.named_in_question({"experts": ["Naren"]}, pool) is None
+    assert composing.named_in_question({"experts": []}, pool) is None
+    assert composing.named_in_question({"experts": ["Paul"]}, pool) is None    # not loaded
+    assert composing.named_in_question({"experts": ["Naren", "Prateek"]}, pool) == {
+        "naren", "prateek"}
+
+
+def test_b4_what_does_prateek_cover_lists_only_his_topics():
+    plan = {"kind": "topics", "searches": [], "question": "", "reply": "",
+            "experts": ["Prateek"]}
+    gw = Gateway(plan)
+    rows = [{"scenario_key": "tracking_pixel"}, {"scenario_key": "prateek:ai_architecture"}]
+    result = asyncio.run(composing.respond("what does Prateek cover?", (), _mixed_pool(), gw,
+                                           embed_query=_embed, label_for=lambda c: c,
+                                           scenarios_for=lambda: rows))
+    assert [s["scenario_key"] for s in result["scenarios"]] == ["prateek:ai_architecture"]
+
+
+def test_b4_nothing_close_for_a_named_person_says_to_ask_without_naming():
+    pool = retrieval.RetrievalPool(
+        [{"pair_id": 1, "trigger_text": "t", "response_text": NAREN_REPLY,
+          "call_filename": "n.txt", "scenario_key": "tracking_pixel"},
+         {"pair_id": 2, "trigger_text": "t", "response_text": "x", "call_filename": "p.txt",
+          "scenario_key": "paul:other"}],
+        np.array([[1.0, 0.0], [0.0, 1.0]]))
+    plan = {"kind": "situation", "searches": ["s"], "question": "", "reply": "",
+            "experts": ["Prateek", "Paul"]}
+
+    class Empty:
+        pairs = pool.pairs
+
+        async def topk(self, *_a, **_k):
+            raise experts.NothingConsulted()
+    result, _ = _respond(Empty(), plan)
+    assert result["reason"] == "no_close_match"
+    assert "Paul's calls" in result["message"] and "without naming" in result["message"]

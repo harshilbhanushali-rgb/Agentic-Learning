@@ -109,11 +109,13 @@ class NothingConsulted(Exception):
     and answered by api/answer_flow (bug hunt, 2026-12-02)."""
 
 
-def nothing_consulted_decline() -> dict:
-    chosen = sorted(consulted() or ())
-    names = [name_of(k) for k in chosen]
-    who = (names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]) \
-        if names else "the people you chose"
+def nothing_consulted_decline(named: bool = False) -> dict:
+    """`named`: the people were named in the question (B4) rather than ticked, so ticking
+    more would not help -- asking without naming them would."""
+    names = [name_of(k) for k in in_order(consulted() or ())]
+    who = join_names(names) if names else "the people you chose"
+    advice = ("Ask again without naming them to search the calls you have ticked." if named
+              else "Tick more people to search their calls too.")
     return {"outcome": "declined", "reason": "no_close_match",
             "message": (f"Nothing in {who}'s calls is close enough to this situation to answer "
-                        f"from. Tick more people to search their calls too.")}
+                        f"from. {advice}")}
