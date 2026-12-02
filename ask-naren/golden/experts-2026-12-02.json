@@ -1,0 +1,16 @@
+[
+ {"name": "X01 AI video interviews", "messages": ["A client asked whether our AI interviewer can run video interviews on its own, and how candidates feel about talking to a bot. What do I tell them?"]},
+ {"name": "X02 WhatsApp vs SMS", "messages": ["My client hires mostly in the Middle East and wants to reach candidates on WhatsApp rather than SMS. How should I handle that?"]},
+ {"name": "X03 which LLM", "messages": ["The client wants to know which LLM our AI screening runs on, and whether it gets trained on their data. How do I answer?"]},
+ {"name": "X04 prove it's real AI", "messages": ["A prospect told me everyone claims AI these days and asked us to prove ours is real. How do I respond?"]},
+ {"name": "X05 vs Paradox", "messages": ["The client is also looking at Paradox for conversational recruiting. How do we position against them?"]},
+ {"name": "X06 Bullhorn overlap", "messages": ["The client already automates candidate outreach in Bullhorn. Where does our AI screening stop and Bullhorn take over?"]},
+ {"name": "X07 credits", "messages": ["How does our credit-based pricing work? The client asked what one credit is actually worth."]},
+ {"name": "X08 RPO reseller", "messages": ["An RPO partner wants to resell our platform to their own clients. How do we usually structure the pricing for that?"]},
+ {"name": "X09 resumeless frontline", "messages": ["A client hiring warehouse staff says most applicants don't have a resume. How can our chatbot screening help them?"]},
+ {"name": "X10 knockout questions", "messages": ["My client worries that strict knockout questions will kill their applicant volume. What should I tell them?"]},
+ {"name": "X11 interview fraud", "messages": ["The client is worried candidates will cheat in AI interviews or have someone else take them. How do we handle that?"]},
+ {"name": "X12 auto scheduling", "messages": ["How does automatic interview scheduling work with the recruiters' calendars?"]},
+ {"name": "X13 vs in-house team", "messages": ["The client says their in-house recruitment marketing team already does what we do. How is Joveo different?"]},
+ {"name": "X14 language switching", "messages": ["Can our AI interviewer switch languages in the middle of an interview if the candidate prefers another language?"]}
+]

@@ -21,7 +21,8 @@ Evidence for every number here: `Brain/docs/findings/expert-brains-corpus-and-pa
 | 6 schema: `expert` column on calls/scenarios/kb_pairs | done on **staging** (added by the loader; `db/schema.sql` carries it) | done on staging |
 | 7 additive loader `ops/add_expert_to_brain.py` | **on staging** 2026-12-02 16:08: 54 topics, 804 exchanges + vectors, 20 playbooks | **on staging**: 316 topics, 6,363 exchanges + vectors (11 skipped: Naren already holds that call+turn), 51 playbooks |
 | 8 Ask Naren names whose answer it is | done in code (not deployed): every live prompt, the citation (`expert`), the site's labels; Naren-only prompts byte-identical (checked against the previous commit) | |
-| 9–12 | not started | |
+| 9 measure on staging | **done 2026-12-02**: golden 21/20 with vs 16/17 without (no regression); expert set 11–1–2 for with-experts (findings §4c) | |
+| 10–12 | not started | |
 
 Nothing has been written to any database. Steps 0–5 are committed on `feat/expert-brains`
 (not pushed). Artifacts `pbf_paul_*`, `pbf_prateek_*` (incl. shard files) are copied to the main

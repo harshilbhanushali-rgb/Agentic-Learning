@@ -168,6 +168,54 @@ Operational: the operator's personal gateway key allows 100 requests per window 
 embedding top-ups exceeded it (3 shards failed, re-run sequentially). Run embedding top-ups one
 process at a time on that key.
 
+## 4c. Staging A/B: the same code with and without the experts (2026-12-02 evening)
+
+Local Ask Naren (worktree, COMPOSE on, personal gateway key) against the staging RDS Brain.
+Arm "with": Naren + Paul + Prateek (11,124 answerable exchanges, 120 topics, 120 live
+playbooks; /verify all green). Arm "without": both experts removed with
+`ops/add_expert_to_brain.py remove` (7,182 exchanges, 49 topics), then re-applied; Naren's
+fingerprint identical on every remove/apply. Same code in both arms, so a Naren-only prompt is
+byte-identical and only the retrievable material differs. Runs and grades:
+`ask-naren/golden/recordings/runs/experts-*` and `.../experts-ab/` (git-ignored: client names).
+Blind reader on Sonnet; speaker names masked to "the expert" in every answer.
+
+**Naren's golden set (11 cases, 2 runs per arm).** Calibration PASS (2 disagreements, both
+stricter than Naren, the same two as every earlier read).
+
+| | with run 1 | with run 2 | without run 1 | without run 2 | prod baseline (4 Nov) |
+|---|---|---|---|---|---|
+| score /22 | **21** | **20** | 16 | 17 | 10 |
+
+22/22 answered in both arms, slowest 27.0s. With experts, 01 (tracking) and 02 (ATS) were
+grounded in Prateek's exchanges in some runs and still passed. Read it carefully: 05 (pricing
+follow-up) passed in both "with" runs and failed in both "without", but all four rest on the
+same Naren calls -- the difference is whether the stale "% of media spend" fee came back, which
+earlier runs show is run-to-run variance, not the experts. Without 05 the gap is 19/18 vs 16/17.
+Conclusion: **no regression on Naren's set (release bar 16 met in every run); a possible small
+gain that two runs cannot establish.**
+
+**Expert question set (14 questions, `ask-naren/golden/experts-2026-12-02.json`, 1 run per
+arm, pairwise).** CAVEAT: written by Claude from the expert topic list (the best-supported
+topics, mostly agentic), not by a CSM -- so it measures coverage and attribution, not accuracy
+on real demand (memory: eval cases must not restate the prompt).
+
+| | with experts | without |
+|---|---|---|
+| judged better | **11** | 1 (X04 "prove it's real AI": the expert answer drifted to messaging campaigns) |
+| tie | 2 | 2 |
+| usable good / thin / wrong | **12 / 2 / 0** | 3 / 10 / 1 |
+| on topic | **14/14** | 11/14 |
+| declined | 0 | 1 |
+
+With experts, 12 of 14 rested on Prateek's exchanges, 2 on Naren's, none on Paul's (his 403
+coachable exchanges are few; the frontline/knockout questions aimed at him matched Naren's
+calls). **Attribution:** all 15 expert-grounded answers (golden + expert set) name the expert
+in the text; none presents an expert's words as Naren's; one mixed answer says "As Prateek
+and Naren explain". **Watch:** X03 (which LLM) answered from Prateek but added "not trained on
+your data" and ISO claims its source line does not support -- the writer adding facts, the
+known failure mode (`ask-naren/docs/findings/answer-failure-modes.md`); X13 likewise in both
+arms.
+
 ## 5. Things found that matter beyond this work
 
 - **The code that built the live Brain was never committed.** Production's bridge-v3 Brain was
