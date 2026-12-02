@@ -126,6 +126,18 @@ Two namespaces in one Pinecone index: `"triggers"` (CLIENT utterances) and `"res
 
 SQLite `checkpoints.db` — item convention: `"ALL"` for Layer A, call stem (e.g. `"lumbertonisd_2026"`) for Layer B, `scenario_key` for Layer C.
 
+### IN PROGRESS SINCE 2026-12-02: MORE EXPERTS (Prateek, Paul) — ADDITIVE, NOTHING OF NAREN'S CHANGES
+
+Plan + status + decisions: `../docs/superpowers/plans/2026-12-02-expert-brains-prateek-paul.md`.
+Evidence: `docs/findings/expert-brains-corpus-and-paul.md`. Who is an expert is `experts.yaml`
+(`shared/experts.py`); Naren's entry describes the pipeline as it was. Every expert tool takes
+`--expert` and **refuses `naren`**: `ops/fetch_naren_4yr.py`, `calibration/audit_naren_pull.py
+[--promote]`, `ops/expert_layer_a.py`, `ops/expert_layer_b.py` (artifacts only, no database).
+Expert topic keys are prefixed (`paul:...`). Transcripts are `recordings_experts/` (git-ignored —
+client conversations, public repo). **Expert extraction runs with backchannel bridging ON**,
+matching how the live bridge-v3 Brain was built. Never use `ship_union_taxonomy.py` or
+`copy_brain_to_rds.py --replace` to add an expert: both replace the Brain.
+
 ### LIVE SINCE 2026-10-10: THE REBUILT BRAIN — read this first; the 2026-08-19 section below is the PREVIOUS Brain
 
 The operator adopted a full rebuild (spec `docs/superpowers/specs/2026-10-10-brain-rebuild-staged-design.md`,

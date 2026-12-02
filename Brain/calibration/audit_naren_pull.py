@@ -27,6 +27,15 @@ Account attribution is the SAME code path as every published diversity number
 (flag_proper_noun_clusters.account_map via layer_b_arms.load_account_map), with sibling
 domains collapsed over the UNION so both sides fold identically.
 
+Any expert (2026-12-02): `--expert prateek` audits experts.yaml's pull_dir for him, parses with
+HIS speaker name, counts overlap against HIS curated folder only (a Prateek call already in
+Naren's corpus is still new for Prateek -- the Brain keeps different replies from it), and
+writes artifacts/prateek_pull_audit.json. A KEEP call in which the parser finds no turn by the
+expert is `expert_not_parsed` -- a speaker-name mismatch, caught before it yields an empty
+Brain. A call whose subject is a Joveo hiring round (`is_hiring_round`) is `hiring_round` -- also
+experts only: Prateek runs engineering hiring, and a candidate's gmail passed Naren's funnel. `--promote` then copies the KEEP calls into the expert's curated folder, never
+overwriting; it refuses Naren, whose curated corpus no script changes.
+
 Usage (from Brain/):
     ..\\.venv\\Scripts\\python.exe calibration/audit_naren_pull.py
     ..\\.venv\\Scripts\\python.exe calibration/audit_naren_pull.py --pull-dir recordings_pull_4yr
@@ -36,9 +45,11 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import NamedTuple
 
 if sys.path and sys.path[0] not in ("", "."):
     sys.path[0] = ""
@@ -48,8 +59,112 @@ from calibration import ARTIFACTS_DIR
 from calibration.fetch_avoma_meeting_meta import SUBJECT_HIRE
 from calibration.flag_interview_transcripts import scan, PRIMARY_MARKER, NARRATION, NARRATION_MIN
 
-OUT = ARTIFACTS_DIR / "naren_pull_audit.json"
 EXTRA_PROVEN = {"kj"}  # repair_speaker_rosters' recorded extra, same evidence trail
+
+
+class Targets(NamedTuple):
+    pull_dir: Path
+    overlap_dirs: tuple[Path, ...]   # an already-curated call for THIS expert is overlap
+    curated_dir: Path                # where --promote copies KEEP calls
+    out: Path
+    speaker_name_lower: str
+
+
+def targets(expert_key: str) -> Targets:
+    from shared import experts
+    e = experts.get(expert_key)
+    return Targets(pull_dir=Path(e.pull_dir),
+                   overlap_dirs=tuple(Path(d) for d in e.corpus_dirs),
+                   curated_dir=Path(e.corpus_dirs[0]),
+                   out=ARTIFACTS_DIR / f"{e.key}_pull_audit.json",
+                   speaker_name_lower=e.speaker_name.strip().lower())
+
+
+def promote(stems: list[str], pull: Path, curated: Path) -> int:
+    """Copy each KEEP call (transcript + roster) into the curated folder; returns how many
+    calls it copied anything for. A file already there is never replaced, so a re-run is
+    safe. The ROSTER is copied LAST because the overlap check reads curated rosters: a call
+    whose transcript landed but whose roster did not (interrupted copy) still counts as new
+    on the next run, and that run copies only the missing roster."""
+    curated.mkdir(parents=True, exist_ok=True)
+    n = 0
+    for stem in stems:
+        copied = False
+        for suffix in (".txt", ".speakers.json"):
+            dst = curated / f"{stem}{suffix}"
+            if not dst.exists():
+                shutil.copyfile(pull / f"{stem}{suffix}", dst)
+                copied = True
+        n += copied
+    return n
+
+
+def promote_for_expert(expert_key: str, stems: list[str], pull: Path) -> int:
+    """`pull` is the folder that was AUDITED (--pull-dir may override the registry's)."""
+    if expert_key == "naren":
+        raise SystemExit("--promote refuses naren: his curated corpus is the live Brain's "
+                         "input and is changed by hand, deliberately, or not at all")
+    return promote(stems, pull, targets(expert_key).curated_dir)
+
+
+# Joveo's hiring-round invites: "<role> - <candidate> - R<n> ... | Joveo", "<role> | <candidate> |
+# R<n>", "<role> - <candidate> - ..." for engineering/design roles, and reference checks. An
+# expert who RUNS hiring (Prateek) has these on his calendar; a candidate's gmail makes the call
+# look like a client call to Naren's funnel (99 of Prateek's rounds were kept, 2026-12-02).
+# Client calls ABOUT the AI-interviewer product carry no round marker and do not match.
+HIRING_ROUND = re.compile(
+    r"(\s-\s*R\d+\b.*\|\s*Joveo\s*$)"
+    r"|(\|\s*R\d+\s*$)"
+    r"|(^\s*(SDE|Product Designer|Data Scien\w*|QA|Backend|Frontend|Full ?Stack)\b.*\s-\s.*\s-\s)"
+    r"|(^\s*Reference Check\b)", re.I)
+
+
+def is_hiring_round(subject: str | None) -> bool:
+    return bool(HIRING_ROUND.search(subject or ""))
+
+
+def move_out_hiring_rounds(curated: Path, excluded: Path, subjects: dict[str, str]) -> int:
+    """Move curated calls whose OWN subject is a hiring round (transcript + roster) into
+    `excluded`. Never deletes. Keyed on each call's subject, not on a keep list: curated calls
+    are overlap on a re-run and are not re-audited."""
+    n = 0
+    for txt in sorted(curated.glob("*.txt")):
+        if not is_hiring_round(subjects.get(txt.stem)):
+            continue
+        excluded.mkdir(parents=True, exist_ok=True)
+        for suffix in (".txt", ".speakers.json"):
+            src = curated / f"{txt.stem}{suffix}"
+            if src.exists():
+                shutil.move(str(src), str(excluded / src.name))
+        n += 1
+    return n
+
+
+def verdict(*, interview: bool, internal: bool, n_client: int, n_expert: int,
+            expert_key: str, hiring_round: bool = False) -> str:
+    """The funnel's verdict for one call. `expert_not_parsed` (no turn by the expert, i.e. a
+    speaker-name mismatch) is checked for NEW experts only: Naren's funnel stays exactly
+    what produced recordings_pull_keep/ (applied to him it drops 2 of his 690 KEEP calls)."""
+    if interview:
+        return "interview"
+    if internal:
+        return "internal"
+    if expert_key != "naren" and hiring_round:
+        return "hiring_round"
+    if n_client == 0:
+        return "zero_client_turns"
+    if expert_key != "naren" and n_expert == 0:
+        return "expert_not_parsed"
+    return "KEEP"
+
+
+def parse_name(expert_key: str) -> str:
+    """The speaker name the parser matches as the expert. Naren's stays .env's
+    NAREN_SPEAKER_NAME, as before the registry; a new expert's comes from experts.yaml."""
+    if expert_key == "naren":
+        from config import load_config
+        return load_config().naren_name_lower
+    return targets(expert_key).speaker_name_lower
 
 
 def sidecars(d: Path) -> dict[str, dict]:
@@ -83,9 +198,16 @@ def neff(counts: Counter) -> float:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--pull-dir", default="recordings_pull_4yr")
-    p.add_argument("--baseline", default="recordings")
+    p.add_argument("--expert", default="naren", help="a key in experts.yaml")
+    p.add_argument("--pull-dir", default=None, help="override the expert's pull_dir")
+    p.add_argument("--baseline", default="recordings",
+                   help="corpus the account-diversity report compares against")
+    p.add_argument("--promote", action="store_true",
+                   help="copy KEEP calls into the expert's curated folder (never naren)")
     a = p.parse_args()
+    t = targets(a.expert)
+    OUT = t.out
+    a.pull_dir = a.pull_dir or str(t.pull_dir)
 
     from config import load_config
     from preprocessing.transcript_parser import parse_transcript
@@ -96,8 +218,15 @@ def main() -> None:
     manifest = json.loads((pull / "_manifest.json").read_text(encoding="utf-8-sig"))
     pull_side = sidecars(pull)
     base_side = sidecars(base)
+    if a.expert == "naren":
+        mine = base_side
+    else:
+        mine = {}
+        for d in t.overlap_dirs:
+            if d.exists():
+                mine |= sidecars(d)
 
-    base_uuids = {rec.get("meeting_uuid") for rec in base_side.values()}
+    base_uuids = {rec.get("meeting_uuid") for rec in mine.values()}
     # The quarantined interviews keep their sidecars too -- a re-pulled interview must
     # count as OVERLAP (already known and excluded), not as a new call.
     excl = Path("recordings_excluded_interviews")
@@ -153,16 +282,18 @@ def main() -> None:
         internal = not cdoms and not interview
 
         turns = parse_transcript(str(pull / f"{stem}.txt"), cfg.joveo_speakers_lower,
-                                 cfg.naren_name_lower, roster=repaired)
-        n_client = sum(1 for t in turns
-                       if str(getattr(t, "role", "")).upper().endswith("CLIENT"))
-        n_unattr = sum(1 for t in turns
-                       if "UNATTRIBUTED" in str(getattr(t, "role", "")).upper())
+                                 parse_name(a.expert), roster=repaired)
+        n_client = sum(1 for tu in turns
+                       if str(getattr(tu, "role", "")).upper().endswith("CLIENT"))
+        n_unattr = sum(1 for tu in turns
+                       if "UNATTRIBUTED" in str(getattr(tu, "role", "")).upper())
+        n_expert = sum(1 for tu in turns
+                       if str(getattr(tu, "role", "")).upper().endswith("NAREN"))
 
-        verdict = ("interview" if interview else
-                   "internal" if internal else
-                   "zero_client_turns" if n_client == 0 else "KEEP")
-        funnel[verdict] += 1
+        v = verdict(interview=interview, internal=internal, n_client=n_client,
+                    n_expert=n_expert, expert_key=a.expert,
+                    hiring_round=is_hiring_round(subject))
+        funnel[v] += 1
         if subj_hit:
             funnel["signal_subject"] += 1
         if lex_hit:
@@ -171,7 +302,7 @@ def main() -> None:
             funnel["signal_structural"] += 1
         if n_repaired:
             funnel["calls_with_staff_repair"] += 1
-        rows[stem] = {"subject": subject, "verdict": verdict,
+        rows[stem] = {"subject": subject, "verdict": v,
                       "client_turns": n_client, "unattributed_turns": n_unattr,
                       "staff_entries_repaired": n_repaired,
                       "signals": {"subject": subj_hit, "your_journey": lex_hit,
@@ -183,7 +314,9 @@ def main() -> None:
           f"interview {funnel['interview']} (subject {funnel['signal_subject']}, "
           f"your_journey {funnel['signal_your_journey']}, structural "
           f"{funnel['signal_structural']}) | internal {funnel['internal']} | "
-          f"zero-client {funnel['zero_client_turns']} | staff repairs touched "
+          f"zero-client {funnel['zero_client_turns']} | hiring-round {funnel['hiring_round']} | "
+          f"expert-not-parsed "
+          f"{funnel['expert_not_parsed']} | staff repairs touched "
           f"{funnel['calls_with_staff_repair']} call(s)", flush=True)
 
     # ------- diversity, side by side, one attribution method ---------------------------
@@ -228,7 +361,19 @@ def main() -> None:
         "added_client_turns": added_client_turns,
         "rows": rows,
     }, indent=1, default=float), encoding="utf-8")
-    print(f"\nwrote {OUT.name}. Read-only: no corpus file was modified.")
+    print(f"\nwrote {OUT.name}.")
+    if a.promote:
+        n = promote_for_expert(a.expert, keep, Path(a.pull_dir))
+        print(f"promoted {n} KEEP call(s) into {t.curated_dir}/ "
+              f"({len(keep) - n} already there). No pull file was modified.")
+        subjects = {stem: (rec or {}).get("subject") or "" for stem, rec in manifest.items()}
+        excluded = t.curated_dir.parent / f"{a.expert}_excluded_hiring"
+        moved = move_out_hiring_rounds(t.curated_dir, excluded, subjects)
+        if moved:
+            print(f"moved {moved} already-curated hiring round(s) out to {excluded}/ "
+                  f"(not deleted)")
+    else:
+        print("Read-only: no corpus file was modified (--promote copies the KEEP calls).")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 ﻿from __future__ import annotations
+import os
 import numpy as np
 import psycopg
 import spacy
@@ -31,10 +32,28 @@ def _is_substantive(text: str) -> bool:
     return len(content) >= _MIN_CONTENT_WORDS
 
 
+# BACKCHANNEL BRIDGING -- an experiment, OFF unless BRAIN_BRIDGE_BACKCHANNELS=1 (set only by
+# ops/rebuild_bridge.py, which builds a separate test Brain). Without it, a client "Yeah." in
+# the middle of Naren's reply ends the reply, and what he says after it lands in no pair --
+# often the reason behind the advice (ask-naren/golden/README.md, "the Layer B gap").
+# A backchannel is a short client line that is not a question: "Yeah.", "Okay, got it."
+_BACKCHANNEL_MAX_WORDS = 3
+
+
+def _bridge_backchannels() -> bool:
+    return os.environ.get("BRAIN_BRIDGE_BACKCHANNELS") == "1"
+
+
+def _is_backchannel(text: str) -> bool:
+    words = text.split()
+    return 0 < len(words) <= _BACKCHANNEL_MAX_WORDS and "?" not in text
+
+
 def extract_pairs(
     turns: list[Turn],
     db_call_id: int,
 ) -> list[dict]:
+    bridge = _bridge_backchannels()
     pairs = []
     i = 0
     while i < len(turns):
@@ -55,6 +74,8 @@ def extract_pairs(
                     response_parts.append(t.text)
                 j += 1
             elif t.role == SpeakerRole.JOVEO_OTHER:
+                j += 1
+            elif bridge and _is_backchannel(t.text):
                 j += 1
             else:
                 break

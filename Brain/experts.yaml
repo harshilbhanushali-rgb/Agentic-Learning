@@ -1,0 +1,40 @@
+# Who the Brain learns from. One entry per expert; every pipeline script that takes
+# --expert reads it from here (shared/experts.py). Plan:
+# docs/superpowers/plans/2026-12-02-expert-brains-prateek-paul.md
+#
+#   name          how answers name them
+#   speaker_name  EXACTLY as Avoma writes them on a transcript's speaker line -- the parser
+#                 matches on it (preprocessing/transcript_parser._classify)
+#   email         their Avoma attendee email; what the fetcher filters on
+#   corpus_dirs   curated transcript folders under Brain/, the input to Layers A-C
+#   pull_dir      where an unvetted fetch lands before the hygiene filters (optional)
+#   scenario_prefix  prepended to every topic key of theirs so keys can never collide.
+#                    Naren's is empty: his keys stay exactly as they are.
+#
+# Naren's entry describes the pipeline as it was before this file existed; changing it
+# changes his Brain.
+
+experts:
+  naren:
+    name: Naren Shankar
+    speaker_name: Naren Shankar
+    email: naren@joveo.com
+    corpus_dirs: [recordings, recordings_pull_keep]
+    pull_dir: recordings_pull_4yr
+    scenario_prefix: ""
+
+  prateek:
+    name: Prateek Mishra
+    speaker_name: Prateek Mishra
+    email: prateek@joveo.com
+    corpus_dirs: [recordings_experts/prateek]
+    pull_dir: recordings_experts/prateek_pull
+    scenario_prefix: "prateek:"
+
+  paul:
+    name: Paul Bacon
+    speaker_name: Paul Bacon
+    email: paul@joveo.com
+    corpus_dirs: [recordings_experts/paul]
+    pull_dir: recordings_experts/paul_pull
+    scenario_prefix: "paul:"
