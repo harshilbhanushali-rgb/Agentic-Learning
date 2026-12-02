@@ -142,6 +142,32 @@ merge 0.97, centroid rescue, adjudication on `gemini-3.6-flash` @ medium, member
   in the plan, §"Deferred: exchanges lost to noise topics", to run **after** the build, its tests
   and golden sets exist.
 
+## 4b. Playbooks (Layer C), Naren's rules unchanged (2026-12-02)
+
+`ops/expert_layer_c.py` runs `calibration/playbook_backfill.py` (gemini-3.6-flash @ medium, 3
+quotes per move, verbatim snap, PB0/PB1) with only its three Naren-wired inputs swapped
+(exchanges, accounts, topic descriptions) and database connections forbidden. Every coachable
+topic attempted, as decided.
+
+| | Paul | Prateek | Naren live |
+|---|---|---|---|
+| playbooks / coachable topics | 20 / 20 | 51 / 51 | — |
+| collapsed below 3 moves | 0 | 0 | — |
+| moves | 68 | 187 | — |
+| PB1 per-move (diagnostic only) | 21% | 37% | — |
+| **single-account moves** | **53%** | **30%** | **8.6%** (`brain-rebuild-36flash.md`) |
+| topics with <5 selected exchanges | 5 | 4 | — |
+| chat calls | 44 | 134 | — |
+
+Read: every topic produced a playbook, but a large share of the advice rests on one client's
+calls — the "one client's quirk" risk the single-account measure exists for. It follows from
+corpus size (Paul 63 calls). Not acted on: the operator chose unchanged thresholds; the decision
+(load as is, or drop/mark mostly-single-account playbooks) is open before the loader runs.
+
+Operational: the operator's personal gateway key allows 100 requests per window — 5 parallel
+embedding top-ups exceeded it (3 shards failed, re-run sequentially). Run embedding top-ups one
+process at a time on that key.
+
 ## 5. Things found that matter beyond this work
 
 - **The code that built the live Brain was never committed.** Production's bridge-v3 Brain was
@@ -176,6 +202,7 @@ merge 0.97, centroid rescue, adjudication on `gemini-3.6-flash` @ medium, member
 | `calibration/audit_naren_pull.py --expert X [--promote]` | Naren's hygiene funnel over X's pull (+ `expert_not_parsed`, experts only); `--promote` copies KEEP calls into `recordings_experts/X/`, never overwrites, refuses naren |
 | `ops/expert_layer_a.py --expert X pool/embed/cluster/adjudicate` | the live map's recipe on X's corpus → `artifacts/X_clusters.json`, `adjudication_ab_X_base36.json`; refuses naren |
 | `ops/expert_layer_b.py --expert X plan/run` | X's exchanges (bridging ON) routed only among X's prefixed topics → `artifacts/X_scenarios.json`, `X_layer_b.json`; no database; refuses naren |
+| `ops/expert_layer_c.py --expert X [--synthesize] [--shard i/n] [--merge n] [--gateway-key personal]` | X's playbooks through the unchanged `playbook_backfill` with exchanges/accounts/topics from X's artifacts → `artifacts/pbf_X_*`; database connections forbidden; `--merge` checks inputs and topic coverage; refuses naren |
 
 Transcripts live in the main checkout's `Brain/recordings_experts/` (git-ignored there via
 `.git/info/exclude`, on the branch via `.gitignore`); the worktree links to it, to the artifacts and

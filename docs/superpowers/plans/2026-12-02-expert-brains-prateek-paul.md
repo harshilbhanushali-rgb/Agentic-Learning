@@ -6,7 +6,7 @@ Ask Naren answers from Prateek's and Paul's calls as well as Naren's, so it cove
 agentic and product side KJ asked for (stand-up, 1 Dec). The same mechanism later adds new
 calls for any expert, which is how the Brain stays fresh.
 
-## Status (2026-12-02, ~12:30 IST)
+## Status (2026-12-02, ~14:05 IST)
 
 Evidence for every number here: `Brain/docs/findings/expert-brains-corpus-and-paul.md`.
 
@@ -17,10 +17,29 @@ Evidence for every number here: `Brain/docs/findings/expert-brains-corpus-and-pa
 | 2 fetch + clean + promote | done: 88 → **63** calls | done: 825 → 649 → **550** calls (99 hiring rounds removed) |
 | 3 Layer A (embed → cluster → adjudicate) | done: 59 clusters → **20 coachable** topics | done: 354 clusters → 56 coachable, **5 retired** (built from hiring rounds) → **51** |
 | 4 Layer B (artifacts only) | done: **804** exchanges, 403 coachable, sink 49.9% | done: **6,374** exchanges, 3,547 coachable, sink 44.4% |
-| 5 Layer C | **paused for review** (operator: "till Layer B, then we look at C") | |
+| 5 Layer C (`ops/expert_layer_c.py`) | done: **20/20** playbooks, 68 moves, 0 collapsed, 44 chat calls | done: **51/51** playbooks, 187 moves, 0 collapsed, 134 chat calls (5 shards, merged) |
 | 6–12 | not started | |
 
-Nothing has been written to any database. Nothing is committed yet.
+Nothing has been written to any database. Steps 0–5 are committed on `feat/expert-brains`
+(not pushed). Artifacts `pbf_paul_*`, `pbf_prateek_*` (incl. shard files) are copied to the main
+checkout's `Brain/artifacts/` (cmp-verified).
+
+**Quality signal to decide on before loading (not a gate; rules were kept unchanged on purpose):**
+single-account moves — a move whose quotes all come from one client — are Paul **53%**, Prateek
+**30%**, against **8.6%** for Naren's live Brain. Small corpora give thin topics (Paul 5 and
+Prateek 4 topics with <5 exchanges still got 3-move playbooks). Options for the operator: load
+as is; or drop/mark playbooks whose moves are mostly single-account. See findings §4b.
+
+**How Layer C ran (2026-12-02 12:40–13:56):** Paul on the shared key (27 min). Prateek as 5
+shards `--shard i/5 --gateway-key personal --max-parallel 1`, then `--merge 5`. The personal
+key allows **100 requests per window**: 5 shards topping up embeddings at once got HTTP 429
+x4 and 3 of 5 shards died in selection; re-run with selection one shard at a time (synthesis in
+parallel) and all finished. Lesson: on the personal key, never run embedding top-ups in parallel.
+`--merge` refuses shards built from different layer_b/scenarios inputs and refuses unless the
+shards cover exactly the coachable topics (both added after the bug hunt).
+
+Next: step 6 (schema column), step 7 (additive loader) on staging — after the operator decides
+on the single-account question above.
 
 ## Decisions taken (2026-12-01/02)
 
@@ -42,6 +61,12 @@ Nothing has been written to any database. Nothing is committed yet.
   was uncommitted in the main checkout and is now on this branch.
 - **Gateway: full speed (6 workers) straight through**, accepting a slower morning for CSMs while
   Prateek embeds.
+- **Layer C uses Naren's rules unchanged (operator, 2026-12-02):** every coachable topic is
+  attempted, no extra exchange/account threshold; collapsed documents are excluded as for him.
+  `ops/expert_layer_c.py` swaps only the three Naren-wired inputs (exchanges from
+  `<x>_layer_b.json`, accounts from the expert's rosters, topic text from `<x>_scenarios.json`
+  instead of the LIVE database) and forbids any database connection in-process. Measured for
+  context: topics with >=20 exchanges from >=5 accounts are 37/51 (Prateek) and 5/20 (Paul).
 - **Order (operator, 2026-12-02): build the whole thing first, then tests and golden sets, and
   only then the noise-topic fix** (§"Deferred" below).
 
