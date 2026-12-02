@@ -9,6 +9,13 @@ background, reported by GET /admin/setup:
            pgvector (staging). Proves each login can and cannot do what it should.
   logins   users, threads, turns and feedback from the current sign-in database (Neon).
            Run at cutover with the web app stopped, so nothing written mid-copy is lost.
+  experts  (2026-12-02) every expert other than Naren -- their calls, topics, exchanges,
+           trigger vectors, playbooks and brain_meta rows -- from the Brain source (staging)
+           into a target that ALREADY holds the same Naren Brain. ADDITIVE: the one step that
+           writes into a non-empty Brain, and the only thing it may add is rows no Naren row
+           depends on. Rows keep the ids they have on the source. Refused unless Naren's rows
+           are identical on both sides, unless none of the experts is already in the target,
+           and unless every id is free; rolled back if Naren's rows change.
 
 WHAT MAKES IT SAFE TO LEAVE REACHABLE FOR A FEW DAYS:
   * OFF unless ASK_NAREN_SETUP_TOKEN (>= 32 characters) is set; the routes answer 404 then.
@@ -58,7 +65,7 @@ SECRET_ENVS = (TOKEN_ENV, *TARGET_ENVS, "RDS_PASSWORD", "ASK_NAREN_SETUP_BRAIN_F
                "ASK_NAREN_SETUP_LOGINS_FROM", SERVICE_PASSWORD_ENV, APP_PASSWORD_ENV)
 MIN_TOKEN_CHARS = 32
 MIN_PASSWORD_CHARS = 16
-STEPS = ("brain", "logins")
+STEPS = ("brain", "logins", "experts")
 #: What ask_naren_service reads (grants.sql). A Brain source missing any of these is refused.
 SERVICE_TABLES = ("scenarios", "kb_pairs", "calls", "playbooks", "brain_meta", "trigger_vectors")
 #: What the web app's sign-in needs. A copy that would leave any of these empty is refused:
@@ -336,7 +343,161 @@ def run_logins(log) -> dict:
     return {"copied": counts}
 
 
-RUNNERS = {"brain": run_brain, "logins": run_logins}
+def _copy_rows(src, dst, table: str, where, binary: bool = False) -> int:
+    """COPY the rows of brain.`table` matching `where` (a psycopg sql.Composable) across,
+    every column, keeping their ids."""
+    from psycopg import sql
+    cols = tables_copy.columns(src, "brain", table)
+    missing = set(cols) - set(tables_copy.columns(dst, "brain", table))
+    if missing:
+        raise CopyRefused(f"brain.{table} on the target lacks {sorted(missing)}")
+    col_list = sql.SQL(", ").join(map(sql.Identifier, cols))
+    fmt = sql.SQL(" (format binary)") if binary else sql.SQL("")
+    out_q = sql.SQL("copy (select {} from brain.{} where {}) to stdout{}").format(
+        col_list, sql.Identifier(table), where, fmt)
+    in_q = sql.SQL("copy brain.{} ({}) from stdin{}").format(sql.Identifier(table), col_list, fmt)
+    n = 0
+    with src.cursor().copy(out_q) as out, dst.cursor().copy(in_q) as inp:
+        for chunk in out:
+            inp.write(chunk)
+    n = dst.execute(sql.SQL("select count(*) from brain.{} where {}").format(
+        sql.Identifier(table), where)).fetchone()[0]
+    return n
+
+
+def _expert_filters(keys: list[str]) -> dict:
+    """Which rows of each table belong to these experts -- the same predicate on both sides."""
+    from psycopg import sql
+    k = sql.Literal(keys)
+    return {
+        "calls": sql.SQL("expert = any({})").format(k),
+        "scenarios": sql.SQL("expert = any({})").format(k),
+        "kb_pairs": sql.SQL("expert = any({})").format(k),
+        "trigger_vectors": sql.SQL("pair_id in (select pair_id from brain.kb_pairs "
+                                   "where expert = any({}))").format(k),
+        "playbooks": sql.SQL("scenario_id in (select scenario_id from brain.scenarios "
+                             "where expert = any({}))").format(k),
+        "brain_meta": sql.SQL("key = any({})").format(sql.Literal([f"expert:{x}" for x in keys])),
+    }
+
+
+#: Parents before children, so every foreign key is satisfied as the rows land.
+EXPERT_COPY_ORDER = ("calls", "scenarios", "kb_pairs", "trigger_vectors", "playbooks", "brain_meta")
+_ID_COLUMNS = {"calls": "call_id", "scenarios": "scenario_id", "kb_pairs": "pair_id",
+               "trigger_vectors": "pair_id", "playbooks": "playbook_id", "brain_meta": "key"}
+
+
+def run_experts(log) -> dict:
+    import psycopg
+    from psycopg import sql
+    from ask_naren.db import experts as ex
+
+    target = target_url()
+    source = _env("ASK_NAREN_SETUP_BRAIN_FROM")
+    if _same_database(source, target):
+        raise CopyRefused("the Brain source and the target are the same database")
+    log(f"[experts] from {redacted(source)} into {redacted(target)}")
+    with psycopg.connect(connection_url(source), connect_timeout=30) as src, \
+         psycopg.connect(connection_url(target), autocommit=True, connect_timeout=30) as dst:
+        src.execute("set transaction isolation level repeatable read read only")
+        src.execute("set statement_timeout = '15min'")
+        if not all(ex.has_expert_columns(src).values()):
+            raise CopyRefused("the Brain source has no expert columns -- it holds no expert")
+        keys = [r[0] for r in src.execute(
+            "select distinct expert from brain.scenarios where expert <> 'naren' order by 1")]
+        if not keys:
+            raise CopyRefused("the Brain source holds no expert besides Naren")
+        if dst.execute("select to_regclass('brain.kb_pairs')").fetchone()[0] is None:
+            raise CopyRefused("the target holds no Brain -- run the brain step instead")
+
+        # The experts' rows keep their source ids, and their exchanges sit on calls the two
+        # Brains share. That is only sound if Naren's rows are the SAME on both sides.
+        src_fp, dst_fp = ex.naren_fingerprint(src), ex.naren_fingerprint(dst)
+        differ = ex.changed(src_fp, dst_fp, ex.DATA_KEYS)
+        if differ:
+            raise CopyRefused(f"Naren's rows differ between the source and the target "
+                              f"({differ}) -- these are not the same Brain")
+        log(f"[experts] {keys}; Naren's rows identical on both sides "
+            f"({dst_fp['pairs']} exchanges, {dst_fp['vectors']} vectors)")
+
+        # Everything downstream reads whose words a row is off its topic key's `<expert>:`
+        # prefix (ask_naren/experts.py), not off the column. An expert row without it would be
+        # served as Naren's -- or, on a Naren key, searched by the RUNNING service before its
+        # restart, for a pair it holds no text for (bug hunt 2026-12-02).
+        unprefixed = src.execute("""
+            select (select count(*) from brain.scenarios
+                     where expert <> 'naren' and scenario_key not like expert || ':%%')
+                 + (select count(*) from brain.kb_pairs
+                     where expert <> 'naren' and coalesce(scenario_key, '') not like expert || ':%%')
+                 + (select count(*) from brain.playbooks pb join brain.scenarios s using (scenario_id)
+                     where s.expert <> 'naren' and pb.scenario_key not like s.expert || ':%%')
+            """).fetchone()[0]
+        if unprefixed:
+            raise CopyRefused(f"{unprefixed} expert rows have a topic key without their "
+                              f"'<expert>:' prefix -- they would be served as Naren's")
+
+        filters = _expert_filters(keys)
+        if all(ex.has_expert_columns(dst).values()):
+            there = dst.execute("select count(*) from brain.scenarios where expert = any(%s)",
+                                (keys,)).fetchone()[0]
+            if there:
+                raise CopyRefused(f"{there} topics of {keys} are already in the target -- this "
+                                  f"step only adds, it never replaces")
+        for table in EXPERT_COPY_ORDER:
+            ids = [r[0] for r in src.execute(sql.SQL("select {} from brain.{} where {}").format(
+                sql.Identifier(_ID_COLUMNS[table]), sql.Identifier(table), filters[table]))]
+            taken = dst.execute(sql.SQL("select count(*) from brain.{} where {} = any(%s)").format(
+                sql.Identifier(table), sql.Identifier(_ID_COLUMNS[table])), (ids,)).fetchone()[0]
+            if taken:
+                raise CopyRefused(f"{taken} of the experts' brain.{table} ids are already used in "
+                                  f"the target -- refusing to overwrite or renumber")
+        same_pgvector = (src.execute("select extversion from pg_extension where extname = 'vector'")
+                         .fetchone() == dst.execute("select extversion from pg_extension "
+                                                    "where extname = 'vector'").fetchone())
+
+        # The column on its own, in a moment: ALTER TABLE locks the table, and production's
+        # searches read these tables while the copy below runs. With a lock timeout: an ALTER
+        # waiting behind some open transaction would queue every new search behind IT (bug
+        # hunt 2026-12-02; the same guard as ops/load_playbooks.py).
+        for attempt in range(1, 4):
+            try:
+                with dst.transaction():
+                    dst.execute("set local lock_timeout = '5s'")
+                    ex.add_expert_columns(dst)
+                break
+            except psycopg.errors.LockNotAvailable:
+                log(f"[experts] could not lock the tables for the column (try {attempt} of 3)")
+                time.sleep(10)
+        else:
+            raise CopyRefused("could not get the table locks for the expert column in 3 tries "
+                              "-- something holds a long transaction on brain; retry later")
+        with dst.transaction():
+            before = ex.naren_fingerprint(dst)
+            counts = {}
+            for table in EXPERT_COPY_ORDER:
+                counts[table] = _copy_rows(src, dst, table, filters[table],
+                                           binary=table == "trigger_vectors" and same_pgvector)
+                log(f"[experts] brain.{table}: {counts[table]} rows")
+            for table in ("calls", "scenarios", "kb_pairs", "playbooks"):
+                tables_copy.reset_sequences(dst, "brain", table)
+            source_counts = {t: src.execute(sql.SQL("select count(*) from brain.{} where {}")
+                                            .format(sql.Identifier(t), filters[t])).fetchone()[0]
+                             for t in EXPERT_COPY_ORDER}
+            if source_counts != counts:
+                raise CopyRefused(f"counts differ after the copy: source {source_counts}, "
+                                  f"target {counts}")
+            if counts["trigger_vectors"] != counts["kb_pairs"]:
+                raise CopyRefused(f"{counts['trigger_vectors']} vectors for "
+                                  f"{counts['kb_pairs']} exchanges")
+            moved = ex.changed(before, ex.naren_fingerprint(dst))
+            if moved:
+                raise CopyRefused(f"Naren's rows changed ({moved}) -- ROLLED BACK")
+        src.rollback()
+    log(f"[experts] done: {counts}. Restart Ask Naren to load them.")
+    return {"experts": keys, "copied": counts}
+
+
+RUNNERS = {"brain": run_brain, "logins": run_logins, "experts": run_experts}
 
 
 # ---------------------------------------------------------------------------------------

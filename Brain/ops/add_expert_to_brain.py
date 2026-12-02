@@ -55,7 +55,6 @@ sys.path.insert(0, str(BRAIN))
 ARTIFACTS = BRAIN / "artifacts"
 TARGET_ENV = "ASK_NAREN_MIGRATE_URL"
 WIDTH = 3072
-EXPERT_TABLES = ("calls", "scenarios", "kb_pairs")
 PRODUCTION_HOST_MARK = "coder-pets-tray"      # the production RDS instance's name
 
 
@@ -166,63 +165,10 @@ def _binary_rows():
 # the database side
 # ---------------------------------------------------------------------------------------
 
-def has_expert_columns(conn) -> dict[str, bool]:
-    got = {r[0] for r in conn.execute(
-        "select table_name from information_schema.columns where table_schema = 'brain' "
-        "and column_name = 'expert' and table_name = any(%s)", (list(EXPERT_TABLES),))}
-    return {t: t in got for t in EXPERT_TABLES}
-
-
-def add_expert_columns(conn) -> None:
-    for t in EXPERT_TABLES:
-        conn.execute(f"alter table brain.{t} add column if not exists "
-                     f"expert text not null default 'naren'")
-
-
-def naren_fingerprint(conn) -> dict:
-    """Counts and checksums of every row that is NOT a new expert's. Before the column
-    exists, every row is Naren's."""
-    cols = has_expert_columns(conn)
-
-    def naren(t: str, alias: str = "") -> str:
-        a = f"{alias}." if alias else ""
-        return f"{a}expert = 'naren'" if cols[t] else "true"
-
-    q = f"""
-    select
-      (select count(*) from brain.calls where {naren('calls')}),
-      (select md5(coalesce(string_agg(call_id || '|' || filename, ',' order by call_id), ''))
-         from brain.calls where {naren('calls')}),
-      (select count(*) from brain.scenarios where {naren('scenarios')}),
-      (select md5(coalesce(string_agg(scenario_id || '|' || scenario_key || '|' || is_coachable
-                  || '|' || cluster_kind || '|' || business_description, ','
-                  order by scenario_id), '')) from brain.scenarios where {naren('scenarios')}),
-      (select count(*) from brain.kb_pairs where {naren('kb_pairs')}),
-      (select md5(coalesce(string_agg(pair_id || '|' || call_id || '|'
-                  || coalesce(scenario_id, 0) || '|' || coalesce(scenario_key, '') || '|'
-                  || turn_index || '|' || md5(trigger_text || '|' || response_text), ','
-                  order by pair_id), '')) from brain.kb_pairs where {naren('kb_pairs')}),
-      (select count(*) from brain.trigger_vectors v join brain.kb_pairs p using (pair_id)
-         where {naren('kb_pairs', 'p')}),
-      (select md5(coalesce(string_agg(v.pair_id || '|' || v.model || '|' || v.loaded_at, ','
-                  order by v.pair_id), ''))
-         from brain.trigger_vectors v join brain.kb_pairs p using (pair_id)
-         where {naren('kb_pairs', 'p')}),
-      (select count(*) from brain.trigger_vectors),
-      (select md5(coalesce(string_agg(pb.playbook_id || '|' || pb.status || '|'
-                  || pb.scenario_key || '|' || md5(pb.key_moves::text), ','
-                  order by pb.playbook_id), ''))
-         from brain.playbooks pb join brain.scenarios s using (scenario_id)
-         where {naren('scenarios', 's')}),
-      (select md5(coalesce(string_agg(key || '=' || value, ',' order by key), ''))
-         from brain.brain_meta where key not like 'expert:%%')
-    """
-    r = conn.execute(q).fetchone()
-    names = ("calls", "calls_sum", "scenarios", "scenarios_sum", "pairs", "pairs_sum",
-             "vectors", "vectors_sum", "vectors_all", "playbooks_sum", "meta_sum")
-    out = dict(zip(names, r))
-    out.pop("vectors_all")        # changes by design when an expert's vectors land
-    return out
+# The column and Naren's fingerprint have ONE definition, shared with the deployment's copy
+# step (ask_naren/db/admin_setup.run_experts).
+from ask_naren.db.experts import (EXPERT_TABLES, add_expert_columns,  # noqa: E402,F401
+                                  has_expert_columns, naren_fingerprint)
 
 
 def expert_presence(conn, key: str) -> dict:
@@ -331,9 +277,14 @@ def remove_expert(conn, key: str) -> dict:
     n["pairs"] = conn.execute("delete from brain.kb_pairs where expert = %s", (key,)).rowcount
     n["scenarios"] = conn.execute("delete from brain.scenarios where expert = %s",
                                   (key,)).rowcount
+    # Any EXPERT's call left with no exchange, not only this expert's: a call two experts
+    # were on is owned by whoever was added first, so removing that one first leaves it
+    # holding only the other's exchanges, and removing the other then orphans it (found by
+    # the production rehearsal, 2026-12-02). An expert's call exists only for its exchanges,
+    # so an empty one is never wanted. Naren's calls are never touched.
     n["calls"] = conn.execute(
-        "delete from brain.calls c where c.expert = %s and not exists "
-        "(select 1 from brain.kb_pairs p where p.call_id = c.call_id)", (key,)).rowcount
+        "delete from brain.calls c where c.expert <> 'naren' and not exists "
+        "(select 1 from brain.kb_pairs p where p.call_id = c.call_id)").rowcount
     n["meta"] = conn.execute("delete from brain.brain_meta where key = %s",
                              (f"expert:{key}",)).rowcount
     return n

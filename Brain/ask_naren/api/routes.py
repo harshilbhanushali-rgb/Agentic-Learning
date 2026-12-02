@@ -88,8 +88,9 @@ async def start_setup(step: str, request: Request, jobs: SetupDep) -> JSONRespon
     """Start a database setup step in the background (ask_naren/db/admin_setup.py).
 
     404 unless ASK_NAREN_SETUP_TOKEN is set; 401 without `Authorization: Bearer <token>`;
-    202 started; 409 while a step is already running. Takes no admission slot. Only ever
-    FILLS AN EMPTY database -- it cannot wipe or overwrite one, whoever holds the token.
+    202 started; 409 while a step is already running. Takes no admission slot. `brain` and
+    `logins` only ever FILL AN EMPTY database; `experts` only ADDS other experts' rows to a
+    Brain holding the same Naren. None can wipe or overwrite anything, whoever holds the token.
     """
     if (refusal := _setup_refusal(jobs, request)) is not None:
         return refusal
