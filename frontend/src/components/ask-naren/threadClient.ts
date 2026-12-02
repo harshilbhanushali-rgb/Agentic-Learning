@@ -87,7 +87,8 @@ export type AskResult =
   | { kind: 'answered'; result: AskNarenResponse; recorded: true; threadId: number; position: number }
   | { kind: 'answered'; result: AskNarenResponse; recorded: false };
 
-export async function ask(situation: string, threadId: number | null): Promise<AskResult> {
+export async function ask(situation: string, threadId: number | null,
+                          experts?: string[]): Promise<AskResult> {
   let res: Response;
   let body: unknown;
   try {
@@ -95,7 +96,8 @@ export async function ask(situation: string, threadId: number | null): Promise<A
       method: 'POST',
       headers: JSON_BODY,
       // The thread itself is NOT sent: the route rebuilds it from storage (#46).
-      body: JSON.stringify({ situation, thread_id: threadId }),
+      // `experts`: whom the CSM chose to consult; absent means everyone.
+      body: JSON.stringify({ situation, thread_id: threadId, ...(experts ? { experts } : {}) }),
     });
     // THE ONE STATUS THAT IS THE SIGNAL. A 401 is the proxy saying the session has ended,
     // which is not an answer and not a decline: nothing was asked of the service.

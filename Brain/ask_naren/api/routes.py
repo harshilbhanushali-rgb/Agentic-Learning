@@ -88,14 +88,16 @@ async def start_setup(step: str, request: Request, jobs: SetupDep) -> JSONRespon
     """Start a database setup step in the background (ask_naren/db/admin_setup.py).
 
     404 unless ASK_NAREN_SETUP_TOKEN is set; 401 without `Authorization: Bearer <token>`;
-    202 started; 409 while a step is already running. Takes no admission slot. Only ever
-    FILLS AN EMPTY database -- it cannot wipe or overwrite one, whoever holds the token.
+    202 started; 409 while a step is already running. Takes no admission slot. `brain` and
+    `logins` only ever FILL AN EMPTY database; `experts` only ADDS other experts' rows to a
+    Brain holding the same Naren. None can wipe or overwrite anything, whoever holds the token.
     """
     if (refusal := _setup_refusal(jobs, request)) is not None:
         return refusal
     from ask_naren.db.admin_setup import STEPS
-    if step not in STEPS:
-        return JSONResponse({"status": "unknown_step", "steps": list(STEPS)}, status_code=400)
+    allowed = list(getattr(jobs, "steps", STEPS))    # a deployment may turn on only some
+    if step not in allowed:
+        return JSONResponse({"status": "unknown_step", "steps": allowed}, status_code=400)
     if not jobs.start(step):
         return JSONResponse({"status": "busy", **jobs.snapshot()}, status_code=409)
     return JSONResponse({"status": "started", "step": step,
@@ -156,8 +158,12 @@ async def ask(body: AskRequest, request: Request, gate: GateDep,
     The answerer's response is sent AS IT COMPOSED IT, not through `AskResponse` -- see
     `models` for why the response models document rather than filter.
     """
-    answer = await unless_abandoned(
-        admit_and_answer(answerer, body.situation, body.turns(), gate), request.receive)
+    # Whom the CSM chose to consult rides with the answer as context, as its deadline does:
+    # the work task created inside copies it (ask_naren/experts.consulting).
+    from ask_naren import experts
+    with experts.consulting(body.experts):
+        answer = await unless_abandoned(
+            admit_and_answer(answerer, body.situation, body.turns(), gate), request.receive)
     if answer is None:
         # THE CALLER IS GONE. Nothing useful can be sent; this empty response exists only
         # so the framework has something to return on a socket that no longer exists.

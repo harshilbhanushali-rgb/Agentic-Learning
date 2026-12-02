@@ -181,6 +181,9 @@ export interface AskNarenCitation {
    *  would send an engineer tracing a bad answer to an exchange it does not rest on. */
   pair_id?: number;
   scenario_key: string;
+  /** Whose words the quote is ("Naren", "Prateek", "Paul"), since 2026-12-02 when a Brain
+   *  can hold more than Naren. Absent from a service older than that: read it as Naren. */
+  expert?: string;
 }
 
 export interface AskNarenMatch {

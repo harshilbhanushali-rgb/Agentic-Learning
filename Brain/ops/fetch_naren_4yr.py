@@ -19,9 +19,15 @@ Differences from ops/fetch_avoma_recordings.py (which this reuses via import, ne
   * writes _manifest.json (uuid, subject, start_at, organizer, stem) -- the audit's join key
     and the only place the SUBJECT survives, which the interview screen needs.
 
+Any expert in experts.yaml (2026-12-02): `--expert prateek` pulls Prateek's calls into his
+own pull folder (experts.yaml `pull_dir`), and the speaks-check uses his email. Without
+--expert it is Naren's pull exactly as before. It refuses to write into ANY expert's curated
+corpus folder -- the same rule this docstring states for recordings/.
+
 Usage (from Brain/):
     ..\\.venv\\Scripts\\python.exe ops/fetch_naren_4yr.py
     ..\\.venv\\Scripts\\python.exe ops/fetch_naren_4yr.py --from-date 2022-08-17
+    python ops/fetch_naren_4yr.py --expert prateek
 """
 from __future__ import annotations
 
@@ -51,8 +57,18 @@ _fetcher = importlib.util.module_from_spec(_spec)
 sys.modules["fetch_avoma_recordings"] = _fetcher
 _spec.loader.exec_module(_fetcher)
 
-OUT_DIR = BRAIN / "recordings_pull_4yr"
-MANIFEST = OUT_DIR / "_manifest.json"
+
+
+def resolve_target(expert_key: str) -> tuple[Path, str]:
+    """(pull folder, attendee email) for an expert. Refuses a pull folder that is any
+    expert's curated corpus: an unvetted pull must never land where Layers A-C read."""
+    from shared import experts
+    e = experts.get(expert_key)
+    curated = {d for x in experts.all_experts() for d in x.corpus_dirs}
+    if e.pull_dir in curated:
+        raise SystemExit(f"{e.key}'s pull_dir {e.pull_dir!r} is a curated corpus folder; a "
+                         f"pull lands in a quarantine folder and is vetted before it moves")
+    return BRAIN / e.pull_dir, e.email
 
 
 async def _net_retry(coro_factory, what: str, tries: int = 5):
@@ -105,9 +121,16 @@ def _windows(from_date: str, to_date: str) -> list[tuple[str, str]]:
     return out
 
 
-async def run(from_date: str, to_date: str, attendee: str) -> None:
+def already_fetched(out_dir: Path, stem: str) -> bool:
+    """Both files, not just the transcript: a crash between writing the .txt and its
+    .speakers.json would otherwise leave a call the audit can never see, skipped forever."""
+    return (out_dir / f"{stem}.txt").exists() and (out_dir / f"{stem}.speakers.json").exists()
+
+
+async def run(from_date: str, to_date: str, attendee: str, out_dir: Path) -> None:
     client = _fetcher.AvomaClient()
-    OUT_DIR.mkdir(exist_ok=True)
+    OUT_DIR, MANIFEST = out_dir, out_dir / "_manifest.json"
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
     manifest: dict[str, dict] = {}
     if MANIFEST.exists():
         manifest = json.loads(MANIFEST.read_text(encoding="utf-8-sig"))
@@ -127,7 +150,7 @@ async def run(from_date: str, to_date: str, attendee: str) -> None:
             stamp = m.start_at.strftime("%Y%m%d") if m.start_at else "nodate"
             stem = f"{stamp}_{_fetcher._slug(m.subject)}_{m.uuid[:8]}"
             txt = OUT_DIR / f"{stem}.txt"
-            if txt.exists():
+            if already_fetched(OUT_DIR, stem):
                 skipped += 1
                 # A crash between manifest flushes leaves files without a manifest row;
                 # the audit needs the SUBJECT (interview screen), so backfill it here --
@@ -168,9 +191,9 @@ async def run(from_date: str, to_date: str, attendee: str) -> None:
 
     MANIFEST.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     print(f"\nDone. meetings={total_meetings} ready={total_ready} written={written} "
-          f"already-present={skipped} naren-never-speaks={no_speak} fetch-failed={failed}")
+          f"already-present={skipped} never-speaks={no_speak} fetch-failed={failed}")
     print(f"Manifest: {MANIFEST} ({len(manifest)} entries). "
-          f"recordings/ was NOT touched.")
+          f"No curated corpus folder was touched.")
 
 
 def main() -> None:
@@ -180,9 +203,12 @@ def main() -> None:
     p.add_argument("--to-date",
                    default=(datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d"),
                    help="end-EXCLUSIVE, so the default (tomorrow) includes today")
-    p.add_argument("--attendee-email", default="naren@joveo.com")
+    p.add_argument("--expert", default="naren", help="a key in experts.yaml")
+    p.add_argument("--attendee-email", default=None,
+                   help="override the expert's email (rarely needed)")
     a = p.parse_args()
-    asyncio.run(run(a.from_date, a.to_date, a.attendee_email))
+    out_dir, email = resolve_target(a.expert)
+    asyncio.run(run(a.from_date, a.to_date, a.attendee_email or email, out_dir))
 
 
 if __name__ == "__main__":

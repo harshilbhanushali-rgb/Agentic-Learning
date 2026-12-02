@@ -116,6 +116,36 @@ is at least one user. No setting's secret is logged or returned. Rehearsed end t
 2026-11-24 against a throwaway database on staging, after a bug hunt: both steps `done`,
 counts equal, a second run refused in 2s with nothing changed, `/verify` all green.
 
+## Adding another expert to production: POST /admin/setup/experts (2026-12-02)
+
+The same route and settings as above, for a production Brain that already exists. It copies
+**every expert other than Naren** (their calls, topics, exchanges, trigger vectors, playbooks
+and `brain_meta` rows) from the Brain source into production. Plan:
+`docs/superpowers/plans/2026-12-02-expert-brains-prateek-paul.md` step 10.
+
+1. **Put the experts on staging first**, from a laptop: `python ops/add_expert_to_brain.py
+   plan|apply --expert <key>` (`Brain/ops/`), then test there.
+2. **Turn the route on** with only `ASK_NAREN_SETUP_TOKEN` and `ASK_NAREN_SETUP_BRAIN_FROM`
+   (staging's `ask_naren_service` URL). No password settings: this step changes no login.
+3. **Run it**, then follow it as before:
+
+   ```bash
+   curl -X POST -H "Authorization: Bearer $TOKEN" https://<ask-naren>/admin/setup/experts
+   curl -H "Authorization: Bearer $TOKEN" https://<ask-naren>/admin/setup   # until status != running
+   ```
+
+4. **Restart the service** (it loads its pool at startup), check `GET /verify`, then remove
+   the setup settings.
+
+It refuses, before writing anything, unless Naren's rows (counts and checksums of his calls,
+topics, exchanges, vector ids and playbooks) are **identical** on both sides -- the experts'
+rows keep their source ids and some sit on calls the two Brains share -- and unless none of
+the experts and none of their ids is already in production. The `expert` column is added in
+its own short transaction (an `ALTER TABLE` lock, which searches would otherwise wait on for
+the whole copy); the rows are then copied in one transaction that is rolled back if any count
+differs from the source or Naren's fingerprint moves. Unlike `brain`, it runs while Ask Naren
+is serving: it only inserts rows the running service does not know about until it restarts.
+
 ## Connecting
 
 RDS certificates are signed by Amazon's own authorities, which default trust stores lack.

@@ -125,7 +125,7 @@ def test_a_pitfall_quote_verifies_and_cites_its_call_with_no_pair():
     result, _, _ = _run(_plan("where to place the pixel"), _written(CSP_QUOTE, CSP_CALL))
     assert result["outcome"] == "answered"
     assert result["citation"] == {"label": f"L:{CSP_CALL}", "call_filename": CSP_CALL,
-                                  "scenario_key": PIXEL}
+                                  "scenario_key": PIXEL, "expert": "Naren"}
     assert "match" not in result
 
 

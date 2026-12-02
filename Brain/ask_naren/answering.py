@@ -80,32 +80,69 @@ _MESSAGES = {
 }
 
 
+class Voice(NamedTuple):
+    """How a prompt names whoever replied in the exchanges it shows (since 2026-12-02 a Brain
+    can hold more than Naren -- ask_naren/experts.py). When every exchange is Naren's, every
+    field is the exact text the prompts carried before, so those prompts are byte-identical
+    (the frozen-prompt tests check it); otherwise each reply is named as its speaker's."""
+    intro: str          # continues 'You are "Ask Naren", ... handle a live client '
+    calls: str          # "Naren's own calls"
+    reply: str          # "Naren's real reply"
+    reply_short: str    # "Naren's reply"
+    said: str           # "something Naren said"
+    speakers: tuple
+
+    def who(self, pair: dict) -> str:
+        from ask_naren import experts
+        return experts.speaker(pair.get("scenario_key"))
+
+
+def voice(pairs: list[dict]) -> Voice:
+    from ask_naren import experts
+    names = tuple(sorted({experts.speaker(p.get("scenario_key")) for p in pairs}))
+    if names in ((), ("Naren",)):
+        return Voice("situation by grounding the answer in Naren's closest real historical "
+                     "response.", "Naren's own calls", "Naren's real reply", "Naren's reply",
+                     "something Naren said", names)
+    if len(names) == 1:
+        who = names[0]
+        return Voice(f"situation by grounding the answer in the closest real historical "
+                     f"response, here from {who}, a senior person at Joveo. Present it as "
+                     f"{who}'s, never as Naren's.", f"{who}'s own calls", f"{who}'s real reply",
+                     f"{who}'s reply", f"something {who} said", names)
+    return Voice("situation by grounding the answer in the closest real historical response "
+                 "from Joveo's senior people. Each exchange says who replied; present each "
+                 "person's words as theirs.", "the calls of Joveo's senior people",
+                 "the real reply", "that reply", "something anyone on these calls said", names)
+
+
 def build_prompt(situation: str, matched: dict) -> str:
     """The pairs-only prompt, verbatim in shape from the validated prototype.
 
     The JSON contract (declined / answer / quote / cited_call) is what the grounding gate
     checks, so changing these key names is changing the gate's input, not just wording.
     """
+    v = voice([matched])
     return "\n".join([
         'You are "Ask Naren", an internal Joveo tool that helps a CSM handle a live client '
-        "situation by grounding the answer in Naren's closest real historical response.",
+        + v.intro,
         "",
         f"CSM's situation: {situation}",
         "",
-        "Closest matching real exchange from Naren's own calls:",
+        f"Closest matching real exchange from {v.calls}:",
         f"  Client said: {matched['trigger_text']}",
-        f"  Naren replied: {matched['response_text']}",
+        f"  {v.who(matched)} replied: {matched['response_text']}",
         f"  (call: {matched['call_filename']})",
         "",
         "Using ONLY the grounding above, write the answer a CSM should give. Paraphrase "
-        "Naren's real reply rather than inventing a new answer. If the retrieved exchange "
+        f"{v.reply} rather than inventing a new answer. If the retrieved exchange "
         "is not actually a close match to the CSM's situation, decline instead of "
         "answering ungrounded.",
         "",
         "Respond as JSON with exactly these keys:",
         '  "declined": boolean,',
         '  "answer": the coaching answer for the CSM (empty string if declined),',
-        '  "quote": a verbatim substring copied from Naren\'s reply above that the answer '
+        f'  "quote": a verbatim substring copied from {v.reply_short} above that the answer '
         'is based on (empty string if declined),',
         '  "cited_call": the call identifier given above, copied exactly (empty string if '
         "declined).",
@@ -123,27 +160,28 @@ def build_candidates_prompt(situation: str, candidates: list[dict]) -> str:
     which call the answer rests on, which is what lets the grounding gate resolve one
     candidate out of a shortlist without a new field for the model to get wrong.
     """
+    v = voice(candidates)
     lines = [
         'You are "Ask Naren", an internal Joveo tool that helps a CSM handle a live client '
-        "situation by grounding the answer in Naren's closest real historical response.",
+        + v.intro,
         "",
         f"CSM's situation: {situation}",
         "",
-        f"The {len(candidates)} closest matching real exchanges from Naren's own calls, "
+        f"The {len(candidates)} closest matching real exchanges from {v.calls}, "
         "closest first:",
     ]
     for n, candidate in enumerate(candidates, 1):
         lines += [
             "",
             f"  [{n}] Client said: {candidate['trigger_text']}",
-            f"      Naren replied: {candidate['response_text']}",
+            f"      {v.who(candidate)} replied: {candidate['response_text']}",
             f"      (call: {candidate['call_filename']})",
         ]
     lines += [
         "",
         "Pick the ONE exchange that genuinely matches the CSM's situation and write the "
         "answer a CSM should give, using ONLY that exchange as grounding. Being listed "
-        "first does not make an exchange the right one. Paraphrase Naren's real reply "
+        f"first does not make an exchange the right one. Paraphrase {v.reply} "
         "rather than inventing a new answer. If NONE of them is actually a close match to "
         "the CSM's situation, decline instead of answering ungrounded.",
         "",
@@ -182,9 +220,10 @@ def build_conversation_prompt(conversation: Conversation, candidates: list[dict]
     One exchange or several (the wide retry), with the same JSON contract either way.
     """
     many = len(candidates) > 1
+    v = voice(candidates)
     lines = [
         'You are "Ask Naren", an internal Joveo tool that helps a CSM handle a live client '
-        "situation by grounding the answer in Naren's closest real historical response.",
+        + v.intro,
         "",
     ]
     if conversation.turns:
@@ -192,30 +231,30 @@ def build_conversation_prompt(conversation: Conversation, candidates: list[dict]
                   threads.render(conversation.turns), ""]
     lines += [f"The CSM's message now: {conversation.message}", ""]
     if many:
-        lines.append(f"The {len(candidates)} closest matching real exchanges from Naren's "
-                     "own calls, closest first:")
+        lines.append(f"The {len(candidates)} closest matching real exchanges from "
+                     f"{v.calls}, closest first:")
         for n, candidate in enumerate(candidates, 1):
             lines += ["",
                       f"  [{n}] Client said: {candidate['trigger_text']}",
-                      f"      Naren replied: {candidate['response_text']}",
+                      f"      {v.who(candidate)} replied: {candidate['response_text']}",
                       f"      (call: {candidate['call_filename']})"]
     else:
-        lines += ["Closest matching real exchange from Naren's own calls:",
+        lines += [f"Closest matching real exchange from {v.calls}:",
                   f"  Client said: {candidates[0]['trigger_text']}",
-                  f"  Naren replied: {candidates[0]['response_text']}",
+                  f"  {v.who(candidates[0])} replied: {candidates[0]['response_text']}",
                   f"  (call: {candidates[0]['call_filename']})"]
     lines += [
         "",
         "Use the conversation only to understand what the CSM means by their message now. "
-        "It is not something Naren said, so never draw on it as grounding.",
+        f"It is not {v.said}, so never draw on it as grounding.",
         "",
         ("Pick the ONE exchange that genuinely matches the CSM's situation and write the "
          "answer a CSM should give, using ONLY that exchange as grounding. Being listed "
-         "first does not make an exchange the right one. Paraphrase Naren's real reply "
+         f"first does not make an exchange the right one. Paraphrase {v.reply} "
          "rather than inventing a new answer. If NONE of them is actually a close match to "
          "the CSM's situation, decline instead of answering ungrounded.") if many else
         ("Using ONLY the exchange above as grounding, write the answer a CSM should give. "
-         "Paraphrase Naren's real reply rather than inventing a new answer. If the "
+         f"Paraphrase {v.reply} rather than inventing a new answer. If the "
          "retrieved exchange is not actually a close match to the CSM's situation, decline "
          "instead of answering ungrounded."),
         "",
@@ -224,7 +263,7 @@ def build_conversation_prompt(conversation: Conversation, candidates: list[dict]
         '  "answer": the coaching answer for the CSM (empty string if declined),',
         ('  "quote": a verbatim substring copied from the reply of the ONE exchange you '
          'chose (empty string if declined),') if many else
-        ('  "quote": a verbatim substring copied from Naren\'s reply above that the answer '
+        (f'  "quote": a verbatim substring copied from {v.reply_short} above that the answer '
          'is based on (empty string if declined),'),
         ('  "cited_call": the call identifier of the ONE exchange you chose, copied exactly '
          '(empty string if declined).') if many else
@@ -294,9 +333,13 @@ def build_follow_up_prompt(message: str, turns, source: dict) -> str:
     being stitched out of the wrong one; the gate verifying against that same one exchange
     is the half that is actually enforced.
     """
+    from ask_naren import experts
+    v = voice([source])
+    who = v.who(source)
+    naren = experts.is_naren(source.get("scenario_key"))
     return "\n".join([
         'You are "Ask Naren", an internal Joveo tool that helps a CSM handle a live client '
-        "situation by grounding the answer in Naren's closest real historical response.",
+        + v.intro,
         "",
         "The CSM is FOLLOWING UP on an answer you already gave. This is not a new "
         "situation, and nothing new has been searched for.",
@@ -307,22 +350,22 @@ def build_follow_up_prompt(message: str, turns, source: dict) -> str:
         "",
         f"The CSM's follow-up: {message}",
         "",
-        "The exchange the previous answer rested on, from Naren's own calls -- this is the "
+        f"The exchange the previous answer rested on, from {v.calls} -- this is the "
         "ONLY grounding you have:",
         f"  Client said: {source['trigger_text']}",
-        f"  Naren replied: {source['response_text']}",
+        f"  {who} replied: {source['response_text']}",
         f"  (call: {source['call_filename']})",
         "",
-        "Answer the follow-up using ONLY that exchange. Paraphrase what Naren really said "
+        f"Answer the follow-up using ONLY that exchange. Paraphrase what {who} really said "
         "rather than inventing a new answer, and do not draw on anything else in the "
-        "conversation as if it were something he said. If the follow-up needs something "
-        "Naren did not say in that exchange, decline instead of answering ungrounded -- "
+        f"conversation as if it were something {'he' if naren else 'they'} said. If the "
+        f"follow-up needs something {who} did not say in that exchange, decline instead of answering ungrounded -- "
         "the CSM can ask it as a fresh question and get a real search.",
         "",
         "Respond as JSON with exactly these keys:",
         '  "declined": boolean,',
         '  "answer": the coaching answer for the CSM (empty string if declined),',
-        '  "quote": a verbatim substring copied from Naren\'s reply above that the answer '
+        f'  "quote": a verbatim substring copied from {v.reply_short} above that the answer '
         'is based on (empty string if declined),',
         '  "cited_call": the call identifier given above, copied exactly (empty string if '
         "declined).",
@@ -358,26 +401,35 @@ def build_contrast_prompt(client_words: str, my_reply: str, matched: dict) -> st
     is one data point from one call; "Naren did X here" supports "you did not do X", and
     supports nothing at all about whether X was the better move for THIS client.
     """
+    from ask_naren import experts
+    v = voice([matched])
+    who = v.who(matched)
+    naren = experts.is_naren(matched.get("scenario_key"))
     return "\n".join([
         'You are "Ask Naren", an internal Joveo tool. A CSM has ALREADY replied to a client '
-        "and wants to see how Naren handled the closest real moment from his own calls.",
+        f"and wants to see how {who} handled the closest real moment from "
+        f"{'his' if naren else 'their'} own calls."
+        + ("" if naren else f" {who} is a senior person at Joveo; never call this Naren's."),
         "",
         f"What the client said: {client_words}",
         "",
         f"What the CSM replied: {my_reply}",
         "",
-        "The closest matching real exchange from Naren's own calls:",
+        f"The closest matching real exchange from {v.calls}:",
         f"  Client said: {matched['trigger_text']}",
-        f"  Naren replied: {matched['response_text']}",
+        f"  {who} replied: {matched['response_text']}",
         f"  (call: {matched['call_filename']})",
         "",
-        "Using ONLY the grounding above, describe how Naren's real reply differs from what "
-        "the CSM wrote -- what he does that they did not, and what he leaves out that they "
-        "put in. Be concrete and short.",
+        (f"Using ONLY the grounding above, describe how {v.reply} differs from what "
+         "the CSM wrote -- what he does that they did not, and what he leaves out that they "
+         "put in. Be concrete and short." if naren else
+         f"Using ONLY the grounding above, describe how {v.reply} differs from what "
+         f"the CSM wrote -- what {who} does that the CSM did not, and what {who} leaves out "
+         "that the CSM put in. Be concrete and short."),
         "",
         "DO NOT SAY THE CSM WAS RIGHT OR WRONG, and do not score, grade or rank their "
         "reply. You are looking at one real moment from one call, which is enough to say "
-        "what Naren did and not enough to say what the CSM should have done. Do not write "
+        f"what {who} did and not enough to say what the CSM should have done. Do not write "
         "\"you should have\", \"a better reply would be\", or \"correct\"/\"incorrect\". "
         "Describe the difference and let the CSM judge it.",
         "",
@@ -387,7 +439,7 @@ def build_contrast_prompt(client_words: str, my_reply: str, matched: dict) -> st
         "Respond as JSON with exactly these keys:",
         '  "declined": boolean,',
         '  "answer": the contrast for the CSM (empty string if declined),',
-        '  "quote": a verbatim substring copied from Naren\'s reply above that the contrast '
+        f'  "quote": a verbatim substring copied from {v.reply_short} above that the contrast '
         'is based on (empty string if declined),',
         '  "cited_call": the call identifier given above, copied exactly (empty string if '
         "declined).",
@@ -522,9 +574,14 @@ def build_procedure_prompt(question: str, scenario_key: str, playbook: dict) -> 
     sequence Naren tends to run them. `db/schema.sql` warns that `key_moves` order is
     load-bearing, so neither list is re-sorted.
     """
+    from ask_naren import experts
+    who = experts.speaker(scenario_key)
+    naren = experts.is_naren(scenario_key)
     lines = [
-        'You are "Ask Naren", an internal Joveo tool that answers a CSM from what Naren '
-        "actually does on real client calls.",
+        f'You are "Ask Naren", an internal Joveo tool that answers a CSM from what {who} '
+        "actually does on real client calls."
+        + ("" if naren else f" {who} is a senior person at Joveo; present this play as "
+                            f"{who}'s, never as Naren's."),
         "",
         "The CSM is asking about the GENERAL PLAY for a kind of situation, not about one "
         "client's words. Answer from the play below.",
@@ -537,10 +594,10 @@ def build_procedure_prompt(question: str, scenario_key: str, playbook: dict) -> 
 
     arc = [step for step in (playbook.get("arc") or []) if str(step).strip()]
     if arc:
-        lines += ["", "  The order Naren tends to run it in:"]
+        lines += ["", f"  The order {who} tends to run it in:"]
         lines += [f"    {n}. {step}" for n, step in enumerate(arc, 1)]
 
-    lines += ["", "  The moves, each with what Naren really said:"]
+    lines += ["", f"  The moves, each with what {who} really said:"]
     for n, move in enumerate(procedure_moves(playbook), 1):
         lines += [
             "",
@@ -549,7 +606,7 @@ def build_procedure_prompt(question: str, scenario_key: str, playbook: dict) -> 
         ]
         for evidence in move.get("evidence") or []:
             lines += [
-                f"      Naren said: {evidence.get('quote', '')}",
+                f"      {who} said: {evidence.get('quote', '')}",
                 f"      (call: {evidence.get('call', '')})",
             ]
 
@@ -561,8 +618,9 @@ def build_procedure_prompt(question: str, scenario_key: str, playbook: dict) -> 
         "Respond as JSON with exactly these keys:",
         '  "declined": boolean,',
         '  "answer": the coaching answer for the CSM (empty string if declined),',
-        '  "quote": a verbatim substring copied from one of the "Naren said" lines above -- '
-        "NOT from a move's name or from what it means, which are our words rather than his "
+        f'  "quote": a verbatim substring copied from one of the "{who} said" lines above -- '
+        "NOT from a move's name or from what it means, which are our words rather than "
+        f"{'his' if naren else 'theirs'} "
         "(empty string if declined),",
         '  "cited_call": the call identifier printed beside the quote you chose, copied '
         "exactly (empty string if declined).",
@@ -626,6 +684,7 @@ async def answer_procedure(question: str, scenario_key: str, playbook: dict, gat
                 # kb_pairs row. Inventing one would point an engineer at an exchange this
                 # answer does not rest on.
                 "citation": {
+                    "expert": experts_speaker(scenario_key),
                     "label": label_for(evidence["call"]) or evidence["call"],
                     "call_filename": evidence["call"],
                     "scenario_key": scenario_key,
@@ -820,7 +879,8 @@ def _answer(payload: dict, match: Match, rank: int, label_for) -> dict:
 
 
 def _decline(reason: str, match: Match | None, rank: int, label_for) -> dict:
-    declined = {"outcome": DECLINED, "reason": reason, "message": _MESSAGES[reason]}
+    declined = {"outcome": DECLINED, "reason": reason,
+                "message": _decline_message(reason, match)}
     # Recorded even on a decline: the spec defers decline-rate calibration to real usage,
     # and that is only answerable later if each decline says how close the match it turned
     # down actually was. On a decline this is the NEAREST candidate (rank 1); no single
@@ -832,6 +892,29 @@ def _decline(reason: str, match: Match | None, rank: int, label_for) -> dict:
     if match is not None:
         declined["match"] = _match_info(match, rank)
     return declined
+
+
+def experts_speaker(scenario_key: str) -> str:
+    from ask_naren import experts
+    return experts.speaker(scenario_key)
+
+
+def _decline_message(reason: str, match: Match | None) -> str:
+    """The fixed decline text, naming whose exchange was in play when it was not Naren's
+    (Naren's text is returned unchanged). Rewrites only these fixed strings, never any
+    exchange text."""
+    from ask_naren import experts
+    text = _MESSAGES[reason]
+    key = (match.pair.get("scenario_key") if match is not None else None)
+    if match is None or experts.is_naren(key):
+        return text
+    who = experts.speaker(key)
+    for old, new in (("what Naren actually said", f"what {who} actually said"),
+                     ("what Naren said", f"what {who} said"),
+                     ("Naren's calls", "the experts' calls"), ("his history", "their history"),
+                     ("his calls", "the calls")):
+        text = text.replace(old, new)
+    return text
 
 
 def _match_info(match: Match, rank: int) -> dict:
@@ -851,9 +934,12 @@ def _citation(pair: dict, label_for) -> dict:
     the raw identifier stays available to an engineer tracing a bad answer, which is what
     pair_id and call_filename are for.
     """
+    from ask_naren import experts
     return {
         "label": label_for(pair["call_filename"]) or pair["call_filename"],
         "call_filename": pair["call_filename"],
         "pair_id": pair["pair_id"],
         "scenario_key": pair["scenario_key"],
+        # whose words the quote is (since 2026-12-02 a Brain can hold more than Naren)
+        "expert": experts.speaker(pair["scenario_key"]),
     }

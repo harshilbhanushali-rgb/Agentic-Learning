@@ -52,3 +52,72 @@ def test_multi_consecutive_naren_turns_joined():
     assert len(pairs) == 1
     assert "2000+" in pairs[0]["response_text"]
     assert "real time" in pairs[0]["response_text"]
+
+
+# --- Backchannel bridging (BRAIN_BRIDGE_BACKCHANNELS=1, off by default) -------------------
+# A short client acknowledgement ("Yeah.") mid-reply used to end Naren's response, so the
+# rest of what he said -- often the reason behind the advice -- landed in no pair at all.
+
+_Q = "Indeed is not getting us enough nurse applicants for our hospital locations."
+_A1 = "First we spread the budget across additional job boards, especially nursing specific publishers."
+_A2 = "And the reason that works is we track funnel drop offs and optimize toward interviews."
+
+
+def _bridge_case(middle):
+    return [
+        _turn(0, SpeakerRole.CLIENT, _Q),
+        _turn(1, SpeakerRole.NAREN, _A1),
+        _turn(2, SpeakerRole.CLIENT, middle),
+        _turn(3, SpeakerRole.NAREN, _A2),
+    ]
+
+
+def test_backchannel_ends_reply_when_switch_off(monkeypatch):
+    monkeypatch.delenv("BRAIN_BRIDGE_BACKCHANNELS", raising=False)
+    pairs = extract_pairs(_bridge_case("Yeah."), db_call_id=1)
+    assert len(pairs) == 1
+    assert pairs[0]["response_text"] == _A1
+
+
+def test_backchannel_bridged_when_switch_on(monkeypatch):
+    monkeypatch.setenv("BRAIN_BRIDGE_BACKCHANNELS", "1")
+    for middle in ("Yeah.", "Okay, got it.", "Mm-hmm", "Right, makes sense."):
+        pairs = extract_pairs(_bridge_case(middle), db_call_id=1)
+        assert len(pairs) == 1, middle
+        assert pairs[0]["response_text"] == f"{_A1} {_A2}", middle
+        assert middle not in pairs[0]["response_text"]
+
+
+def test_short_question_is_not_a_backchannel(monkeypatch):
+    monkeypatch.setenv("BRAIN_BRIDGE_BACKCHANNELS", "1")
+    pairs = extract_pairs(_bridge_case("What about Indeed?"), db_call_id=1)
+    assert pairs[0]["response_text"] == _A1
+
+
+def test_four_word_line_is_not_a_backchannel(monkeypatch):
+    monkeypatch.setenv("BRAIN_BRIDGE_BACKCHANNELS", "1")
+    pairs = extract_pairs(_bridge_case("Yeah that makes sense."), db_call_id=1)
+    assert pairs[0]["response_text"] == _A1
+
+
+def test_substantive_question_after_backchannel_starts_its_own_pair(monkeypatch):
+    monkeypatch.setenv("BRAIN_BRIDGE_BACKCHANNELS", "1")
+    q2 = "How long does it usually take before the new job boards start sending applicants?"
+    a2 = "Usually within the first two weeks the additional publishers ramp up their traffic."
+    turns = [
+        _turn(0, SpeakerRole.CLIENT, _Q),
+        _turn(1, SpeakerRole.NAREN, _A1),
+        _turn(2, SpeakerRole.CLIENT, "Okay."),
+        _turn(3, SpeakerRole.CLIENT, q2),
+        _turn(4, SpeakerRole.NAREN, a2),
+    ]
+    pairs = extract_pairs(turns, db_call_id=1)
+    assert [(p["trigger_text"], p["response_text"]) for p in pairs] == [(_Q, _A1), (q2, a2)]
+
+
+def test_trailing_backchannel_leaves_reply_unchanged(monkeypatch):
+    monkeypatch.setenv("BRAIN_BRIDGE_BACKCHANNELS", "1")
+    turns = _bridge_case("Yeah.")[:3]
+    pairs = extract_pairs(turns, db_call_id=1)
+    assert len(pairs) == 1
+    assert pairs[0]["response_text"] == _A1

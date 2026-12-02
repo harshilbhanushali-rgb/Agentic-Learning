@@ -106,7 +106,7 @@ def test_an_unknown_step_is_a_400():
         async with _client(jobs) as c:
             return await c.post("/admin/setup/everything", headers=_auth())
     r = asyncio.run(go())
-    assert r.status_code == 400 and r.json()["steps"] == ["brain", "logins"]
+    assert r.status_code == 400 and r.json()["steps"] == ["brain", "logins", "experts"]
 
 
 def _finished(jobs, step):
@@ -285,3 +285,42 @@ def test_every_migration_and_grants_file_one_database_needs():
     trees, grants = migrate.everything()
     assert [track for track, _ in trees] == ["brain", "ask_naren"]
     assert [g.name for g in grants] == ["grants.sql", "roles.sql", "grants.sql"]
+
+
+# -- experts (2026-12-02) ------------------------------------------------------------------------
+
+def test_the_experts_step_is_offered_by_the_same_route():
+    assert "experts" in setup.STEPS and setup.RUNNERS["experts"] is setup.run_experts
+
+
+def test_expert_rows_are_copied_parents_first():
+    order = setup.EXPERT_COPY_ORDER
+    assert order.index("calls") < order.index("kb_pairs") < order.index("trigger_vectors")
+    assert order.index("scenarios") < order.index("kb_pairs")
+    assert order.index("scenarios") < order.index("playbooks")
+    assert set(order) == set(setup._ID_COLUMNS)
+
+
+def test_an_expert_copy_needs_a_source_and_refuses_one_database_as_both(monkeypatch):
+    monkeypatch.setenv("POSTGRES_URL", "postgresql://a:b@h/db")
+    monkeypatch.delenv("ASK_NAREN_MIGRATE_URL", raising=False)
+    monkeypatch.delenv("ASK_NAREN_SETUP_BRAIN_FROM", raising=False)
+    with pytest.raises(CopyRefused, match="BRAIN_FROM"):
+        setup.run_experts(lambda line: None)
+    monkeypatch.setenv("ASK_NAREN_SETUP_BRAIN_FROM", "postgresql://svc:x@h/db")
+    with pytest.raises(CopyRefused, match="same database"):
+        setup.run_experts(lambda line: None)
+
+
+def test_a_deployment_can_turn_on_only_the_experts_step():
+    jobs = setup.SetupJobs(TOKEN, steps=("experts",))
+    assert jobs.steps == ("experts",)
+
+    async def go():
+        async with _client(jobs) as c:
+            return (await c.post("/admin/setup/brain", headers=_auth()))
+    r = asyncio.run(go())
+    assert r.status_code == 400 and r.json()["steps"] == ["experts"]
+    assert jobs.state["status"] == "idle"
+    with pytest.raises(ValueError, match="unknown"):
+        setup.SetupJobs(TOKEN, steps=("everything",))

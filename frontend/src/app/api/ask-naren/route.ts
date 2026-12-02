@@ -172,6 +172,17 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: 'invalid_body' }, { status: 400, headers: JSON_HEADERS });
   }
   const situation = sent.situation;
+  // Whom to consult (2026-12-02): a short list of expert keys, or absent for everyone. Shape
+  // only; which keys exist is the service's to know, and an unknown one simply matches nothing.
+  let experts: string[] | undefined;
+  if (sent.experts !== undefined && sent.experts !== null) {
+    const list = sent.experts;
+    if (!Array.isArray(list) || list.length > 20
+        || !list.every(k => typeof k === 'string' && k.length > 0 && k.length <= 40)) {
+      return Response.json({ error: 'invalid_experts' }, { status: 400, headers: JSON_HEADERS });
+    }
+    experts = list as string[];
+  }
   let threadId: number | null = null;
   if (sent.thread_id !== undefined && sent.thread_id !== null) {
     threadId = typeof sent.thread_id === 'number' ? parseThreadId(sent.thread_id) : null;
@@ -199,7 +210,8 @@ export async function POST(request: NextRequest) {
   }
 
   const askedAt = new Date();
-  const { status, text, headers } = await forward(JSON.stringify({ situation, thread }));
+  const { status, text, headers } = await forward(
+    JSON.stringify({ situation, thread, ...(experts ? { experts } : {}) }));
   const answeredAt = new Date();
 
   const response = recordable(status, text);

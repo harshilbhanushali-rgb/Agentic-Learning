@@ -31,6 +31,8 @@ Brain/recordings_subset*/
 Brain/recordings_pull_4yr/
 Brain/recordings_pull_keep/
 Brain/recordings_excluded_interviews/
+# Prateek's, Paul's and any later expert's calls (client conversations; repo is PUBLIC)
+Brain/recordings_experts
 
 # --- Rebuildable local caches (hundreds of MB) ---
 embed_cache.db

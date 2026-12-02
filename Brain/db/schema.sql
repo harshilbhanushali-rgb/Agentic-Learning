@@ -128,6 +128,15 @@ CREATE TABLE IF NOT EXISTS kb_pairs (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_kb_pairs_call_turn
     ON kb_pairs (call_id, turn_index);
 
+-- Whose row this is (added 2026-12-02, expert brains: docs/superpowers/plans/
+-- 2026-12-02-expert-brains-prateek-paul.md). Every row before experts is Naren's, hence the
+-- constant default, which Postgres adds without rewriting the table. A new expert's rows are
+-- written ONLY by ops/add_expert_to_brain.py, which adds these same columns itself and never
+-- touches a 'naren' row. A call both were on stays 'naren' and is shared.
+ALTER TABLE calls     ADD COLUMN IF NOT EXISTS expert TEXT NOT NULL DEFAULT 'naren';
+ALTER TABLE scenarios ADD COLUMN IF NOT EXISTS expert TEXT NOT NULL DEFAULT 'naren';
+ALTER TABLE kb_pairs  ADD COLUMN IF NOT EXISTS expert TEXT NOT NULL DEFAULT 'naren';
+
 -- Layer C: evaluation rubrics (one per scenario)
 CREATE TABLE IF NOT EXISTS rubrics (
     rubric_id         SERIAL PRIMARY KEY,

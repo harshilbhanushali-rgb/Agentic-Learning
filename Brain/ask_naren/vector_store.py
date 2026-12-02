@@ -68,8 +68,18 @@ class TriggerVectorStore(Protocol):
     that never suspends costs one trip through the event loop and buys that.
     """
 
-    async def search(self, query_vec, top_k: int) -> list[tuple[str, float]]:
+    async def search(self, query_vec, top_k: int,
+                     scenario_keys: Sequence[str] | None = None) -> list[tuple[str, float]]:
+        """`scenario_keys`, when given, NARROWS the store's own coachable filter for this one
+        search (whom the CSM chose to consult); it can never widen it."""
         ...
+
+
+def _narrowed(allowed: Sequence[str], requested: Sequence[str] | None) -> list[str]:
+    """The store's coachable keys, narrowed to `requested` when given -- never widened."""
+    if requested is None:
+        return list(allowed)
+    return sorted(set(allowed) & set(requested))
 
 
 class InMemoryTriggerStore:
@@ -89,7 +99,12 @@ class InMemoryTriggerStore:
         self.pair_ids = [str(p) for p in pair_ids]
         self.vectors = _unit_rows(vectors)
 
-    async def search(self, query_vec, top_k: int) -> list[tuple[str, float]]:
+    #: Holds pair ids only, so it cannot narrow by topic; the pool asks it for the whole
+    #: ranking instead and filters (retrieval.RetrievalPool.topk).
+    FILTERS_BY_SCENARIO = False
+
+    async def search(self, query_vec, top_k: int,
+                     scenario_keys: Sequence[str] | None = None) -> list[tuple[str, float]]:
         """`async def` with nothing awaited inside it, deliberately -- see the Protocol.
 
         The work here is a 6,496 x 3072 dot product, which is CPU and measured in single
@@ -168,7 +183,10 @@ class PineconeTriggerStore:
     async def aclose(self) -> None:
         await self._index.aclose()
 
-    async def search(self, query_vec, top_k: int) -> list[tuple[str, float]]:
+    FILTERS_BY_SCENARIO = True
+
+    async def search(self, query_vec, top_k: int,
+                     scenario_keys: Sequence[str] | None = None) -> list[tuple[str, float]]:
         """The ranking, translated into this module's contract.
 
         `_bare_id` and `_clamp_cosine` are applied HERE and are not the transport's job.
@@ -179,9 +197,12 @@ class PineconeTriggerStore:
         change of meaning. See `shared/pinecone_store.AsyncTriggerIndex` for the same note
         from the other side.
         """
+        keys = _narrowed(self._scenario_keys, scenario_keys)
+        if not keys:            # an empty `$in` is not a filter Pinecone accepts
+            return []
         matches = await self._index.query_trigger_vectors(
             _as_floats(query_vec), top_k=top_k,
-            namespace=self._namespace, scenario_keys=self._scenario_keys)
+            namespace=self._namespace, scenario_keys=keys)
         return [(_bare_id(m_id), _clamp_cosine(score)) for m_id, score in matches]
 
     async def unretrievable(self, pairs: Sequence[dict]) -> tuple[list[tuple[str, str]],
@@ -334,12 +355,18 @@ class PgVectorTriggerStore:
     async def aclose(self) -> None:
         await self._pool.close()
 
-    async def search(self, query_vec, top_k: int) -> list[tuple[str, float]]:
+    FILTERS_BY_SCENARIO = True
+
+    async def search(self, query_vec, top_k: int,
+                     scenario_keys: Sequence[str] | None = None) -> list[tuple[str, float]]:
         """Exact cosine ranking over the coachable scenarios, nearest first.
 
         `<=>` is pgvector's cosine DISTANCE, so 1 - distance is the cosine itself; the query
         need not be unit length for that to hold.
         """
+        keys = _narrowed(self._scenario_keys, scenario_keys)
+        if not keys:
+            return []
         async with self._pool.connection() as conn:
             rows = await (await conn.execute(
                 """with q as (select %s::vector as v)
@@ -350,7 +377,7 @@ class PgVectorTriggerStore:
                    where k.scenario_key = any(%s)
                    order by t.embedding <=> q.v
                    limit %s""",
-                (_vector_literal(query_vec), self._scenario_keys, int(top_k)))).fetchall()
+                (_vector_literal(query_vec), keys, int(top_k)))).fetchall()
             # THE BRAIN MUST STILL BE THE ONE THIS PROCESS LOADED. The pool's texts were read
             # once at startup and are keyed by pair_id, while this search reads the tables
             # live; a Brain copied in with --replace reuses the ids for different exchanges,

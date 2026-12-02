@@ -43,7 +43,7 @@ import time
 import uuid
 from collections import Counter
 
-from ask_naren import answering, citations, grounding, rendering, threads
+from ask_naren import answering, citations, experts, grounding, rendering, threads
 from ask_naren.retrieval import Match, RetrievalPool
 from shared.gateway import GatewayReplyNotJSON
 
@@ -326,14 +326,29 @@ async def gather(searches: list[str], pool: RetrievalPool, *, embed_query,
 # -- write -------------------------------------------------------------------------------
 
 def situation_label(scenario_key: str) -> str:
-    return (scenario_key or "").replace("_", " ")
+    """A topic as a person reads it: without an expert's `prateek:` prefix (Naren's keys
+    have none, so his labels are unchanged)."""
+    return experts.topic_slug(scenario_key).replace("_", " ")
 
 
-def _evidence_line(entry: dict, label_for) -> str:
+def _evidence_line(entry: dict, label_for, who: str = "Naren") -> str:
     call = entry.get("call", "")
     label = label_for(call) if call else ""
     where = f"{call}" + (f" -- {label}" if label and label != call else "")
-    return f'Naren said: "{entry.get("quote", "")}" (call: {where})'
+    return f'{who} said: "{entry.get("quote", "")}" (call: {where})'
+
+
+def other_experts(pairs: list[dict], playbooks: list[tuple[str, dict]]) -> list[str]:
+    """Who besides Naren the writer's material comes from. EMPTY means every line is
+    Naren's, and then the prompt is exactly what it was before experts existed -- so adding
+    an expert cannot move an answer built only from Naren's calls."""
+    names = {experts.speaker(p.get("scenario_key")) for p in pairs}
+    names |= {experts.speaker(k) for k, _ in playbooks}
+    return sorted(names - {experts.name_of(experts.NAREN)})
+
+
+def _names(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def build_write_prompt(message: str, turns, searches: list[str], pairs: list[dict],
@@ -341,12 +356,18 @@ def build_write_prompt(message: str, turns, searches: list[str], pairs: list[dic
                        reworking: bool = False, carried: int = 0) -> str:
     """The writer's prompt. On a rework, the first `carried` of `pairs` are what the last
     answer rested on and the rest are what the backup searches found."""
+    others = other_experts(pairs, playbooks)
+    calls_of = "these calls" if others else "Naren's calls"
     lines = [
         'You are "Ask Naren", an internal Joveo tool. A CSM (customer success manager) asks '
         "about client situations, and you answer from Naren's real recorded client calls. "
         "Naren is Joveo's most experienced CSM.",
         "",
     ]
+    if others:
+        lines[0] += (f" Some of the material below comes instead from the client calls of "
+                     f"{_names(others)}, also senior people at Joveo; every line says who "
+                     f"said it.")
     if turns:
         lines += ["The conversation so far, oldest first:", "", threads.render(turns), ""]
     lines.append(f"The CSM's message now: {message}")
@@ -355,63 +376,76 @@ def build_write_prompt(message: str, turns, searches: list[str], pairs: list[dic
                       "the material your last answer rested on, then what was looked up in "
                       "case the request needs more."]
         if carried:
-            lines += ["", "THE REAL EXCHANGE from Naren's calls your last answer rested on:"]
+            lines += ["", f"THE REAL EXCHANGE from {calls_of} your last answer rested on:"]
     for n, pair in enumerate(pairs, 1):
         if n == carried + 1:
             lines += ["", "What was looked up for it: " + "; ".join(searches), "",
-                      "REAL EXCHANGES from Naren's calls, in no particular order:"
+                      f"REAL EXCHANGES from {calls_of}, in no particular order:"
                       if WRITER_STATES_THE_WHY else
-                      "REAL EXCHANGES from Naren's calls, closest first within each lookup:"]
+                      f"REAL EXCHANGES from {calls_of}, closest first within each lookup:"]
         call = pair["call_filename"]
         label = label_for(call) or call
         filed = ("" if WRITER_STATES_THE_WHY
                  else f"; situation: {situation_label(pair['scenario_key'])}")
         lines += ["",
                   f"  [{n}] Client said: {pair['trigger_text']}",
-                  f"      Naren replied: {pair['response_text']}",
+                  f"      {experts.speaker(pair.get('scenario_key'))} replied: "
+                  f"{pair['response_text']}",
                   f"      (call: {call} -- {label}{filed})"]
 
     for scenario_key, playbook in playbooks:
-        lines += ["", f"HOW NAREN RUNS \"{situation_label(scenario_key)}\", distilled from "
-                      "many of his calls:",
+        who = experts.speaker(scenario_key)
+        naren = experts.is_naren(scenario_key)
+        lines += ["", f"HOW {who.upper()} RUNS \"{situation_label(scenario_key)}\", distilled "
+                      f"from many of {'his' if naren else 'their'} calls:",
                   f"  When it comes up: {playbook.get('situation_signature', '')}"]
         arc = [str(s).strip() for s in (playbook.get("arc") or []) if str(s).strip()]
         if arc:
-            lines.append("  The order he usually runs it in: " + " -> ".join(arc))
+            lines.append(f"  The order {'he usually runs' if naren else 'they usually run'}"
+                         f" it in: " + " -> ".join(arc))
         for move in answering.procedure_moves(playbook):
             lines += [f"  Move: {move.get('name', '')} -- {move.get('criterion', '')}"]
-            lines += [f"    {_evidence_line(e, label_for)}"
+            lines += [f"    {_evidence_line(e, label_for, who)}"
                       for e in move.get("evidence") or []]
         phrasing = playbook.get("signature_language") or []
         if phrasing:
-            lines.append("  How he phrases it:")
-            lines += [f"    {_evidence_line(e, label_for)}" for e in phrasing]
+            lines.append(f"  How {'he phrases' if naren else 'they phrase'} it:")
+            lines += [f"    {_evidence_line(e, label_for, who)}" for e in phrasing]
         pitfalls = playbook.get("pitfalls_and_variants") or []
         if pitfalls:
             lines.append("  What to watch out for:")
             for item in pitfalls:
                 lines.append(f"    - {item.get('text', '')}")
-                lines += [f"      {_evidence_line(e, label_for)}"
+                lines += [f"      {_evidence_line(e, label_for, who)}"
                           for e in item.get("evidence") or []]
 
     lines += [
         "",
         "Write the answer to what the CSM actually asked.",
-        "- Start from the exchanges where Naren answers this same question, and build the "
-        "answer on what he said there. Use the rest of the material only for what those "
+        ("- Start from the exchanges where someone answers this same question, and build "
+         "the answer on what they said there. Use the rest" if others else
+         "- Start from the exchanges where Naren answers this same question, and build the "
+         "answer on what he said there. Use the rest")
+        + " of the material only for what those "
         "exchanges leave out, and skip anything on the topic that answers a different "
         "question.",
-        "- Keep the substance of what Naren said, not just its topic: the reasons he gives "
-        "for why it matters to the client, and any offer, condition or next step he commits "
-        "to. Features without his reasons lose what makes his answers work.",
+        ("- Keep the substance of what was said, not just its topic: the reasons given for "
+         "why it matters to the client, and any offer, condition or next step committed to. "
+         "Features without the reasons lose what makes these answers work." if others else
+         "- Keep the substance of what Naren said, not just its topic: the reasons he gives "
+         "for why it matters to the client, and any offer, condition or next step he commits "
+         "to. Features without his reasons lose what makes his answers work."),
         *(["- When you give a why, the answer states it: it is what lets the CSM make the case "
            "to the client."] if WRITER_STATES_THE_WHY else []),
         "- Answer in the form the question asks for. A question put the way a client would "
         "put it gets an answer the CSM can say to that client, speaking as Joveo. A question "
-        "about handling a situation gets a walkthrough of how Naren handles it. Fit the "
+        f"about handling a situation gets a walkthrough of how "
+        f"{'they handle' if others else 'Naren handles'} it. Fit the "
         "length to that.",
-        "- Where Naren's calls say different things about the same fact, go with the most "
+        f"- Where {calls_of} say different things about the same fact, go with the most "
         "recent call.",
+        *(["- Say whose approach it is whenever the answer rests on someone other than Naren, "
+           "and never present one person's words or approach as another's."] if others else []),
         "- When you mention a real example, name the client by the account shown beside its "
         "call, never by a person's first name from the transcript.",
         "- Everything you state must come from the material above. Do not add product "
@@ -420,7 +454,7 @@ def build_write_prompt(message: str, turns, searches: list[str], pairs: list[dic
          "they ask, but add nothing that is neither there nor in the material above.")
         if reworking else
         ("- Use the conversation only to understand what the CSM means. It is not something "
-         "Naren said."),
+         + ("anyone on these calls said." if others else "Naren said.")),
         "- Do not mention 'exchanges', 'the playbook', 'the material' or bracketed numbers.",
         "- Format: short paragraphs. For a longer answer you may use '## ' headings, '- ' "
         "bullets, numbered lists and **bold**. No tables, no links.",
@@ -430,17 +464,24 @@ def build_write_prompt(message: str, turns, searches: list[str], pairs: list[dic
         "",
         "Respond as JSON with exactly these keys:",
         '  "declined": boolean,',
-        *(['  "why": the reason Naren gives, anywhere in the material above, for why this '
-           "approach gets the client the result they want -- in his words, so the answer can "
-           "state it (empty string if the material gives none, or if declined),"]
+        *([('  "why": the reason given, anywhere in the material above, for why this '
+            "approach gets the client the result they want -- in the speaker's words, so the "
+            "answer can " if others else
+            '  "why": the reason Naren gives, anywhere in the material above, for why this '
+            "approach gets the client the result they want -- in his words, so the answer can ")
+           + "state it (empty string if the material gives none, or if declined),"]
           if WRITER_STATES_THE_WHY else []),
         '  "answer": your answer (empty string if declined),',
-        '  "quote": a verbatim substring copied from ONE "Naren replied" or "Naren said" '
-        "line above, one or two sentences long: the part the answer most rests on, copied "
+        ('  "quote": a verbatim substring copied from ONE "... replied" or "... said" '
+         if others else
+         '  "quote": a verbatim substring copied from ONE "Naren replied" or "Naren said" ')
+        + "line above, one or two sentences long: the part the answer most rests on, copied "
         "exactly -- " + ("never from a move's own description, a 'when it comes up', or a "
                          "watch-out line" if WRITER_STATES_THE_WHY else
                          "never from a move, a 'when it comes up', or a watch-out line")
-        + ", which are summaries rather than his words (empty string if declined),",
+        + (", which are summaries rather than anyone's own words (empty string if declined),"
+           if others else
+           ", which are summaries rather than his words (empty string if declined),"),
         '  "cited_call": the call identifier printed beside that quote, copied exactly '
         "(empty string if declined),",
         '  "used_calls": the call identifiers of everything you drew on.',
@@ -603,7 +644,8 @@ async def write(message: str, turns, searches: list[str], matches: list[Match],
             # no pair_id and no cosine to report (the same rule as `answer_procedure`).
             citation = {"label": label_for(verified["call"]) or verified["call"],
                         "call_filename": verified["call"],
-                        "scenario_key": scenario_of.get(id(verified), "")}
+                        "scenario_key": scenario_of.get(id(verified), ""),
+                        "expert": experts.speaker(scenario_of.get(id(verified), ""))}
             match = {}
         return {"outcome": answering.ANSWERED,
                 "answer": payload["answer"].strip(),

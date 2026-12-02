@@ -1,6 +1,6 @@
 import type { AskNarenAnswer } from '@/types';
 
-import { scenarioLabel } from '@/lib/thread';
+import { scenarioLabel, speakerOf } from '@/lib/thread';
 
 import { answerBlocks } from './answerBlocks';
 import { boldSpans } from './boldSpans';
@@ -95,7 +95,7 @@ export function AnswerCard({ result }: { result: AskNarenAnswer }) {
 
       <figure className="flex flex-col gap-2 rounded-[14px] border border-line bg-surface px-[18px] py-3.5">
         <figcaption className="text-[13px] font-semibold text-primary">
-          What Naren said on the call
+          What {result.citation.expert ?? speakerOf(result.citation.scenario_key)} said on the call
         </figcaption>
         <blockquote className="text-[14.5px] leading-relaxed text-ink">
           &ldquo;{result.quote}&rdquo;

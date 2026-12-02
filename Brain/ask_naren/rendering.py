@@ -82,6 +82,8 @@ def discovery(scenarios: list[dict]) -> dict:
     populated for this taxonomy. The grouping code stays because it is correct the day the
     field is.
     """
+    from ask_naren import experts   # only whom the CSM chose to consult (2026-12-02)
+    scenarios = [s for s in scenarios if experts.admits(s["scenario_key"])]
     groups: dict[str, list[dict]] = {}
     for scenario in scenarios:
         topic = (scenario.get("primary_topic") or "").strip()
@@ -112,13 +114,31 @@ def frequency(scenarios: list[dict], top_n: int = FREQUENCY_TOP_N) -> dict:
     calls talk about it, which is a fact about what was recorded and routed as much as about
     what clients raise. Ask Naren has no client-facing telemetry to say more than that.
     """
+    # Only whom the CSM chose to consult (ask_naren/experts.consulting). Naren's topics are
+    # ranked on support_calls exactly as before; once other experts are in the list, on
+    # call_coverage -- the SHARE of that person's own calls -- because each expert's
+    # support_calls counts a different corpus and raw counts would compare unlike things.
+    from ask_naren import experts
+    chosen = [s for s in scenarios if experts.admits(s["scenario_key"])]
+    names = sorted({experts.speaker(s["scenario_key"]) for s in chosen})
+    naren_only = names in ([], ["Naren"])
     ranked = sorted(
         ({"scenario_key": s["scenario_key"],
           "description": (s.get("business_description") or "").strip(),
           "support_calls": s.get("support_calls") or 0,
           "call_coverage": s.get("call_coverage")}
-         for s in scenarios),
-        key=lambda s: (-s["support_calls"], s["scenario_key"]))
+         for s in chosen),
+        key=(lambda s: (-s["support_calls"], s["scenario_key"])) if naren_only else
+            (lambda s: (-(s["call_coverage"] or 0), -s["support_calls"], s["scenario_key"])))
+    if not naren_only:
+        who = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+        return {
+            "outcome": RENDERED, "kind": FREQUENCY, "scenarios": ranked[:top_n],
+            "total": len(ranked),
+            "basis": (f"Ranked by the share of each person's recorded calls a situation was "
+                      f"drawn from ({who}, each counted against their own calls). That is a "
+                      f"fact about these recordings, not about how often clients raise it."),
+        }
     return {
         "outcome": RENDERED,
         "kind": FREQUENCY,
@@ -704,8 +724,8 @@ def improve_at_move(asked: str, scenario_key: str, record: dict,
         # Filtering by the same word overlap would be inventing that link.
         "pitfalls": pitfalls(scenario_key, playbook, label_for=label_for)["pitfalls"],
         "basis": ("The recorded criterion for this move, what tends to go wrong around it, "
-                  "and Naren's own words doing it. All of it is on file rather than written "
-                  "for you."),
+                  f"and {_speaker(scenario_key)}'s own words doing it. All of it is on file "
+                  "rather than written for you."),
     }
 
 
@@ -741,12 +761,20 @@ def _norm_words(text: str | None) -> set[str]:
 
 
 def _citation(pair: dict, label_for) -> dict:
+    from ask_naren import experts
     return {
         "label": label_for(pair["call_filename"]) or pair["call_filename"],
         "call_filename": pair["call_filename"],
         "pair_id": pair["pair_id"],
         "scenario_key": pair["scenario_key"],
+        # whose words the quote is (since 2026-12-02 a Brain can hold more than Naren)
+        "expert": experts.speaker(pair["scenario_key"]),
     }
+
+
+def _speaker(scenario_key: str) -> str:
+    from ask_naren import experts
+    return experts.speaker(scenario_key)
 
 
 def _by_key(item: dict) -> str:

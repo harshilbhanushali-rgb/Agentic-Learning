@@ -12,6 +12,7 @@ import sys
 import traceback
 from typing import Awaitable
 
+from ask_naren import experts
 from ask_naren.api import admission
 from ask_naren.api.dependencies import Answerer
 from ask_naren.api.refusals import DeadlineExceeded, Refusal, ServiceBusy, ServiceFault
@@ -66,7 +67,11 @@ async def admit_and_answer(answerer: Answerer, situation: str, thread: tuple,
                     # The budget covers the slot wait too, so what is left is read from it
                     # rather than restarted here (issue #25).
                     with admission.deadline_at(budget.when()):
-                        return await answerer(situation, thread)
+                        try:
+                            return await answerer(situation, thread)
+                        except experts.NothingConsulted:
+                            # Whom the CSM ticked has nothing near this: a decline.
+                            return experts.nothing_consulted_decline()
             except admission.Busy as busy:
                 print(f"[ask-naren] busy: refused a question with {gate.queued} queued "
                       f"and {gate.in_flight} in flight ({gate.refused} refused so far)",
