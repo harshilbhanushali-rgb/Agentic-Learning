@@ -469,7 +469,7 @@ export function AskNaren({
                   {note}
                 </p>
               )}
-              <ConsultPicker value={consult} onChange={chooseConsult} disabled={asking !== null} />
+              <ConsultPicker value={consult} onChange={chooseConsult} disabled={asking !== null} compact />
               <SituationForm value={draft} onChange={setDraft} onSubmit={ask} busy={asking !== null} />
             </div>
           </>

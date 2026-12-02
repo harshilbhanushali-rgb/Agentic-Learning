@@ -26,3 +26,12 @@ describe('whom to consult', () => {
     expect(toggleConsult(['naren', 'paul'], 'naren')).toEqual(['paul']);
   });
 });
+
+describe('the line beside the chips', () => {
+  it('says who is consulted', async () => {
+    const { consultSummary } = await import('@/lib/consult');
+    expect(consultSummary(['naren', 'prateek', 'paul'])).toBe('Everyone');
+    expect(consultSummary(['paul'])).toBe('Paul only');
+    expect(consultSummary(['naren', 'prateek'])).toBe('Naren + Prateek');
+  });
+});
