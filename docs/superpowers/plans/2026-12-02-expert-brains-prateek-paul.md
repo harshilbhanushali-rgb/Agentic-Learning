@@ -65,6 +65,57 @@ low: the site's stored one-line replies for rendered plays ("Showed the order Na
 in", `frontend/src/lib/thread.ts` RENDERED_REPLIES) still say Naren for an expert's play; the
 static help/decline copy on the site still says "Naren's calls".
 
+## HANDOFF (2026-12-03) -- read this first in a new chat
+
+**Production is live with Prateek and Paul** (coder-pets-tray #62, #63, #64, #65 merged):
+`GET https://ask-naren-be.prod.joveo.com/verify` = 11,124 answerable exchanges (Naren 7,182 +
+experts), `/admin/setup` = 404 (off again). Nten shows the "Answer from" chips (Naren / Prateek /
+Paul, any combination), every answer names whose calls it rests on, and product/AI questions
+reach Prateek (the planner fix, 2838a42). Upstream: `feat/expert-brains` (PR
+harshilbhanushali-rgb/Agentic-Learning#65 into work/ask-naren, open), worktree
+`../CS-platform-experts`.
+
+**THE NEXT TASK: the quote box picks weak quotes.** On "tell me about the llm architecture and
+context training…" production answered well from ~12 of Prateek's exchanges + his playbook, but
+the quote shown ("What Prateek said on the call") was an aside -- "I'm not the best person, but
+we do use pipe cut [Pipecat], but that is more for the interviewer product" -- while "our
+primary, I would say, 80% is Gemini" was in the same material. The grounding gate proves a
+quote is REAL (verbatim), never that it is the line the answer most rests on. Known failure
+mode: `ask-naren/docs/findings/answer-failure-modes.md`. Operator chose option 1: tighten the
+writer's quote rule as a PRINCIPLE (the quote must back the answer's central claim, never an
+aside) in `Brain/ask_naren/composing.py` `build_write_prompt` (the `"quote"` key). Rules that
+bind the change:
+- Prompts state principles, never enumerated cases (memory: prompts-state-principles-not-cases).
+- One job per LLM call: if a check is needed later, it is a SEPARATE call (option 3), not more
+  context in the writer.
+- Keep a Naren-only prompt's other text unchanged except this rule; re-measure.
+- MEASURE before shipping: quote relevance, blind, before vs after, on Naren's golden set (2 runs
+  each) and the 14 expert questions (`ask-naren/golden/experts-2026-12-02.json`), plus the golden
+  pass/partial/fail score must not drop (release bar 16; current 21/22).
+
+**How to test (all local, staging, personal key):**
+1. `cd Brain && PYTHONPATH=$PWD ../../CS-platform/.venv/bin/python ops/serve_staging_local.py`
+   (background; ready at "Application startup complete"; pool 11,124).
+2. `python ask-naren/audit/live_conversation/converse.py <set.json> <runs-dir>/<name>.json`
+   -- runs go under the main checkout's `ask-naren/golden/recordings/runs/` (git-ignored: client
+   names; the repo is PUBLIC).
+3. `ask-naren/golden/mask_names.py` the runs, `build_blind_packet.py` (golden) or
+   `build_xset_packet.py` (pairwise), `mask_names.py --packet`, ONE blind reader subagent on
+   Sonnet, then `score_blind_packet.py`. For quote relevance, ask the reader a separate
+   per-answer question: does the quote support the answer's main claim (yes / partly / no)?
+4. Ship: commit upstream, `ops/sync_to_deploy.py --deploy <a coder-pets-tray worktree on a
+   fix/<name> branch from origin/release> --apply`, run ask-naren pytest + web app vitest/tsc
+   there, push, PR into `release`; the operator merges. A merge that touches `ask-naren/` redeploys
+   the backend (a README-only PR is how the operator restarts it); confirm with /verify.
+
+**Still open, lower priority:** the single-client-moves question (Paul 53%, Prateek 30%, Naren 9%;
+no harm seen in tests); site copy that still says "Naren's calls" (help card, decline notices,
+RENDERED_REPLIES in frontend/src/lib/thread.ts); experts' call labels show raw filenames
+(`SIDECAR_DIRS` in ops/serve_ask_naren.py lacks recordings_experts); follow-ups keep the earlier
+answer's source when the ticks change; Paul has few exchanges (rarely cited); the noise-topic
+(sink) fix (Deferred section below); Naren's ~75-80 calls since Aug 2026. Merged worktrees
+`../coder-pets-tray-{experts,setup-off,restart,chips}` can be removed.
+
 ## Decisions taken (2026-12-01/02)
 
 - **Additive only.** Naren's rows are never changed or deleted; every added row is tagged with its
