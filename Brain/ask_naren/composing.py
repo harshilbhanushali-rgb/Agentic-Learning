@@ -139,26 +139,61 @@ def plan_schema() -> dict:
 
 # -- plan --------------------------------------------------------------------------------
 
-def build_plan_prompt(message: str, turns) -> str:
-    lines = [
-        'You plan the lookups for "Ask Naren", an internal Joveo tool. A CSM (customer '
-        "success manager) asks about client situations, and Ask Naren answers from Naren's "
-        "real recorded client calls -- Naren is Joveo's most experienced CSM. The calls are "
-        "mostly about getting clients live (onboarding, setup, tracking, integrations, "
-        "budgets, reporting), with some about running campaigns.",
-        "",
-    ]
+def consulted_people(pool) -> list[str]:
+    """Whose calls this question can draw on: the people whose exchanges are in the pool,
+    narrowed to whom the CSM chose to consult. ["Naren"] on a Brain that holds only him."""
+    keys = {experts.expert_of(p.get("scenario_key")) for p in getattr(pool, "pairs", ())}
+    chosen = experts.consulted()
+    if chosen is not None:
+        keys &= set(chosen)
+    keys = keys or {experts.NAREN}
+    return [experts.name_of(k) for k in sorted(keys, key=lambda k: (k != experts.NAREN, k))]
+
+
+def _plan_intro(people: list[str]) -> list[str]:
+    """What the planner is told it is searching. With only Naren, the exact text it always
+    had. With other experts (2026-12-02), whose calls they are and what they cover: their
+    calls are largely clients and partners evaluating Joveo's products, so a question about
+    how a product works is answerable there -- without this, the planner judged such a
+    question "not about client work" and declined it unsearched."""
+    if people == ["Naren"]:
+        return ['You plan the lookups for "Ask Naren", an internal Joveo tool. A CSM (customer '
+                "success manager) asks about client situations, and Ask Naren answers from "
+                "Naren's real recorded client calls -- Naren is Joveo's most experienced CSM. "
+                "The calls are mostly about getting clients live (onboarding, setup, tracking, "
+                "integrations, budgets, reporting), with some about running campaigns."]
+    others = [n for n in people if n != "Naren"]
+    line = ('You plan the lookups for "Ask Naren", an internal Joveo tool. A CSM (customer '
+            "success manager) asks about client situations, and Ask Naren answers from the "
+            f"real recorded client calls of {_names(people)}, senior people at Joveo.")
+    if "Naren" in people:
+        line += (" Naren, Joveo's most experienced CSM, is mostly getting clients live "
+                 "(onboarding, setup, tracking, integrations, budgets, reporting), with some "
+                 "running campaigns.")
+    line += (f" {_names(others)} {'is' if len(others) == 1 else 'are'} mostly with clients, "
+             "prospects and partners evaluating Joveo's products, including its AI products, "
+             "so how those products work, what they do, and how they are priced and sold are "
+             "on these calls too.")
+    return [line]
+
+
+def build_plan_prompt(message: str, turns, people: list[str] | None = None) -> str:
+    people = people or ["Naren"]
+    calls = "Naren's calls" if people == ["Naren"] else "these calls"
+    source = ("Naren's real client calls" if people == ["Naren"]
+              else f"the real client calls of {_names(people)}")
+    lines = [*_plan_intro(people), ""]
     if turns:
         lines += ["The conversation so far, oldest first:", "", threads.render(turns), ""]
     lines += [
         f"The CSM's message now: {message}",
         "",
         "Decide what kind of message this is (`kind`):",
-        '  "situation"    -- answering needs something from Naren\'s calls that this '
+        f'  "situation"    -- answering needs something from {calls} that this '
         "conversation does not already contain. Most messages are this.",
         '  "from_conversation" -- everything the answer needs is already in this '
         "conversation: what Ask Naren has said so far, and what that was based on, is "
-        "enough, and searching Naren's calls again would add nothing the answer needs. "
+        f"enough, and searching {calls} again would add nothing the answer needs. "
         "Decide by what the answer needs, not by how the message is worded. An earlier "
         "answer covers only what it was asked: a question none of them answered is a "
         "situation, even when the conversation has already touched its topic. Impossible "
@@ -166,7 +201,7 @@ def build_plan_prompt(message: str, turns) -> str:
         '  "conversation" -- the message is talk with Ask Naren itself rather than a request '
         "for anything Naren knows, so neither his calls nor this conversation's material is "
         "needed to reply. Write the reply in `reply`: one or two friendly sentences as Ask "
-        "Naren, which answers CSMs from Naren's real client calls. The reply gives no advice, "
+        f"Naren, which answers CSMs from {source}. The reply gives no advice, "
         "facts or claims about client work or about Naren -- if replying would need any, "
         "the kind is not this.",
         '  "topics"       -- asks what Ask Naren covers or knows about in general, with no '
@@ -178,8 +213,9 @@ def build_plan_prompt(message: str, turns) -> str:
         "",
         "For a situation, write `searches`: 1 to 4 short phrases (5 to 15 words each) "
         "describing what a client would be raising or discussing on a call, in plain "
-        "words. These are matched against what CLIENTS said on Naren's calls, so describe "
-        "the client's side, not the CSM's request -- never 'how would Naren reply to'.",
+        f"words. These are matched against what CLIENTS said on {calls}, so describe "
+        "the client's side, not the CSM's request -- never "
+        + ("'how would Naren reply to'." if people == ["Naren"] else "'how would they reply to'."),
         "  - A narrow question (one client remark, one thing to say) needs ONE search. If "
         "the CSM quotes the client, that quote is the search.",
         "  - A broad question ('tell me everything about X', 'playbook and what to keep in "
@@ -249,12 +285,12 @@ def with_message(searches: list[str], message: str) -> list[str]:
     return [*searches, text]
 
 
-async def plan(message: str, turns, gateway) -> dict:
+async def plan(message: str, turns, gateway, people: list[str] | None = None) -> dict:
     """The plan for this message. Never raises: a failed plan is the message searched as is."""
     started = time.perf_counter()
     try:
         payload, meta = await gateway.chat_json(
-            build_plan_prompt(message, turns), model=answering.CHAT_MODEL,
+            build_plan_prompt(message, turns, people), model=answering.CHAT_MODEL,
             reasoning_effort=PLAN_REASONING_EFFORT, temperature=answering.TEMPERATURE,
             max_tokens=PLAN_MAX_TOKENS, no_cache=True, schema=plan_schema())
     except Exception as e:                  # noqa: BLE001 -- see the docstring
@@ -704,7 +740,7 @@ async def respond(message: str, turns, pool: RetrievalPool, gateway, *, embed_qu
 
 async def _respond(message: str, turns, pool: RetrievalPool, gateway, *, embed_query,
                    label_for, playbook_for, scenarios_for, time_left) -> dict:
-    the_plan = await plan(message, turns, gateway)
+    the_plan = await plan(message, turns, gateway, consulted_people(pool))
     kind = the_plan["kind"]
 
     if kind in (TOPICS, FREQUENCY) and scenarios_for is not None:

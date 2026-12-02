@@ -166,3 +166,27 @@ def test_ticking_only_people_with_nothing_close_is_a_decline_not_a_fault():
     body = r.json()
     assert body["outcome"] == "declined" and body["reason"] == "no_close_match"
     assert "Prateek's calls" in body["message"]
+
+
+def test_the_planner_is_told_whose_calls_it_searches():
+    naren_only = composing.build_plan_prompt("q", [])
+    assert naren_only == composing.build_plan_prompt("q", [], ["Naren"])
+    assert "Naren's real recorded client calls" in naren_only
+    mixed = composing.build_plan_prompt("q", [], ["Naren", "Paul", "Prateek"])
+    assert "Naren, Paul and Prateek" in mixed and "AI products" in mixed
+    assert "Naren's calls" not in mixed
+    only = composing.build_plan_prompt("q", [], ["Prateek"])
+    assert "Prateek is mostly" in only and "most experienced CSM" not in only
+
+
+def test_whose_calls_follow_the_pool_and_the_ticks():
+    class Pool:
+        pairs = [{"scenario_key": "tracking"}, {"scenario_key": "paul:knockouts"},
+                 {"scenario_key": "prateek:crm"}]
+    assert composing.consulted_people(Pool()) == ["Naren", "Paul", "Prateek"]
+    with experts.consulting(["prateek"]):
+        assert composing.consulted_people(Pool()) == ["Prateek"]
+
+    class NarenPool:
+        pairs = [{"scenario_key": "tracking"}]
+    assert composing.consulted_people(NarenPool()) == ["Naren"]
