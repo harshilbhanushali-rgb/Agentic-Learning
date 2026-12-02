@@ -18,7 +18,10 @@ Evidence for every number here: `Brain/docs/findings/expert-brains-corpus-and-pa
 | 3 Layer A (embed → cluster → adjudicate) | done: 59 clusters → **20 coachable** topics | done: 354 clusters → 56 coachable, **5 retired** (built from hiring rounds) → **51** |
 | 4 Layer B (artifacts only) | done: **804** exchanges, 403 coachable, sink 49.9% | done: **6,374** exchanges, 3,547 coachable, sink 44.4% |
 | 5 Layer C (`ops/expert_layer_c.py`) | done: **20/20** playbooks, 68 moves, 0 collapsed, 44 chat calls | done: **51/51** playbooks, 187 moves, 0 collapsed, 134 chat calls (5 shards, merged) |
-| 6–12 | not started | |
+| 6 schema: `expert` column on calls/scenarios/kb_pairs | done on **staging** (added by the loader; `db/schema.sql` carries it) | done on staging |
+| 7 additive loader `ops/add_expert_to_brain.py` | **on staging** 2026-12-02 16:08: 54 topics, 804 exchanges + vectors, 20 playbooks | **on staging**: 316 topics, 6,363 exchanges + vectors (11 skipped: Naren already holds that call+turn), 51 playbooks |
+| 8 Ask Naren names whose answer it is | written, under review | |
+| 9–12 | not started | |
 
 Nothing has been written to any database. Steps 0–5 are committed on `feat/expert-brains`
 (not pushed). Artifacts `pbf_paul_*`, `pbf_prateek_*` (incl. shard files) are copied to the main
@@ -38,8 +41,17 @@ parallel) and all finished. Lesson: on the personal key, never run embedding top
 `--merge` refuses shards built from different layer_b/scenarios inputs and refuses unless the
 shards cover exactly the coachable topics (both added after the bug hunt).
 
-Next: step 6 (schema column), step 7 (additive loader) on staging — after the operator decides
-on the single-account question above.
+Steps 6–7 (2026-12-02 afternoon): the operator chose to load as is on staging and let the
+golden/expert question sets decide the single-account question. Staging = the RDS
+`coder_roam_duct` (reached via `ASK_NAREN_MIGRATE_URL`), holding the bridge-v3 copy; production
+(`coder_pets_tray`) untouched. **Deviation from the plan:** no migration `0004`. Migrations run
+before `brain.*` tables exist on a fresh database (see 0002's note), so the column lives in
+`db/schema.sql` (ALTER … IF NOT EXISTS) and the loader adds it itself. The loader's `plan` is a
+full rehearsal inside a transaction that is rolled back; Naren's fingerprint (counts +
+checksums of his calls, topics, exchanges, vector ids, playbooks, brain_meta) was identical
+before and after every run. Undo: `ops/add_expert_to_brain.py remove --expert X --yes`.
+Vectors all came from the local cache (no embedding spend). A running Ask Naren must be
+restarted to see the experts.
 
 ## Decisions taken (2026-12-01/02)
 
