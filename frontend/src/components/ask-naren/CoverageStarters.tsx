@@ -2,6 +2,8 @@
 
 import { useId, useState } from 'react';
 
+import type { ExpertKey } from '@/lib/consult';
+
 /**
  * The empty page's starting points (#39, redesigned 2026-11-10): three topic chips, each
  * opening example questions that put the question in the box -- not send it -- so it can be
@@ -15,11 +17,18 @@ import { useId, useState } from 'react';
  * on the page says plainly which ground is thin (the finding's point 5).
  *
  * If the corpus changes, re-run `frequency` and change these with the finding.
+ *
+ * EACH TOPIC SAYS WHOSE CALLS COVER IT (`who`, B6 2026-12-03) and is shown only when one of
+ * them is ticked, so with only Prateek or Paul ticked a starter is not a near-certain
+ * decline. "AI products" is drawn from Prateek's and Paul's best-supported topics (their
+ * maps, `Brain/artifacts/<expert>_scenarios.json`): interview scheduling and calendars (97 +
+ * 12 calls), the AI chatbot's pre-screening (64), pricing (44 + 12).
  */
 const TOPICS = [
   {
     key: 'tracking',
     title: 'Tracking',
+    who: ['naren'],
     icon: <path d="M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zm0 4.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z" />,
     questions: [
       'How does Joveo’s tracking work?',
@@ -30,6 +39,7 @@ const TOPICS = [
   {
     key: 'integration',
     title: 'Integration',
+    who: ['naren'],
     icon: <path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0V8zM12 17v4" />,
     questions: [
       'How long does an ATS integration take on the client’s side?',
@@ -40,6 +50,7 @@ const TOPICS = [
   {
     key: 'campaign',
     title: 'Campaign setup',
+    who: ['naren'],
     icon: <path d="M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4" />,
     questions: [
       'How should the client split a first budget across test markets?',
@@ -47,17 +58,36 @@ const TOPICS = [
       'Who can see the dashboard, and what do the reports show?',
     ],
   },
-] as const;
+  {
+    key: 'ai',
+    title: 'AI products',
+    who: ['prateek', 'paul'],
+    icon: <path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8L12 3zM18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9L18 15z" />,
+    questions: [
+      'How does our interview scheduling work with recruiters’ calendars?',
+      'What can our AI chatbot pre-screen before a recruiter steps in?',
+      'How is our AI solution priced for a client?',
+    ],
+  },
+] as const satisfies readonly { key: string; title: string; who: readonly ExpertKey[]; icon: unknown; questions: readonly string[] }[];
 
-export function CoverageStarters({ onPick }: { onPick: (question: string) => void }) {
+export function CoverageStarters({
+  onPick,
+  consult,
+}: {
+  onPick: (question: string) => void;
+  /** Who is ticked; a topic shows when someone whose calls cover it is. Absent: every topic. */
+  consult?: readonly ExpertKey[];
+}) {
   const [open, setOpen] = useState<string | null>(null);
   const listId = useId();
-  const topic = TOPICS.find(t => t.key === open);
+  const shown = TOPICS.filter(t => !consult || t.who.some(k => consult.includes(k)));
+  const topic = shown.find(t => t.key === open);
 
   return (
     <section aria-label="Common questions" className="flex w-full flex-col gap-3">
       <div className="flex flex-wrap justify-center gap-2.5">
-        {TOPICS.map(t => {
+        {shown.map(t => {
           const on = t.key === open;
           return (
             <button

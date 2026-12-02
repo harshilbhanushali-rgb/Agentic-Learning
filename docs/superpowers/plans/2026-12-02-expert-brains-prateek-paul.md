@@ -177,6 +177,31 @@ once run.
   comes up most" with everyone; each case states what to `expect`. Documented in
   `ask-naren/golden/README.md`.
 
+### Group 3 -- B6, B7, B9
+
+- **B6, starters.** `CoverageStarters` topics carry `who`; a topic shows only when someone
+  whose calls cover it is ticked. New "AI products" topic (Prateek, Paul) from their
+  best-supported topics: interview scheduling and calendars (97 + 12 calls), AI chatbot
+  pre-screening (64), pricing (44 + 12).
+- **B7, call labels.** `ops/serve_ask_naren.py` reads sidecars from `recordings_experts/<x>/`
+  too (`EXPERT_SIDECAR_ROOT`), so experts' UUID calls name their account and
+  `where_else_seen` covers them. `citations.resolve_label(..., account_first=True)` -- set only
+  for calls that are an expert's and not Naren's -- puts the sidecar's account before a dated
+  call whose filename names none ("Avature · Patrick York And Craig Fisher · 12 February
+  2025"). Measured locally: 349 of Prateek's 550 call labels gain an account; 0 of Naren's
+  1,697 calls change label or account. PRODUCTION NEEDS the sidecars copied into the deploy
+  repo (`ask-naren/recordings_experts/<x>/*.speakers.json`) and the same change in its own
+  `serve_ask_naren.py`, which the sync does not write.
+- **B9, wording.**
+  - Service: a writer decline names whose calls were searched ("No close match in Naren,
+    Paul and Prateek's calls"); Naren alone keeps his text (`answering._decline_message(...,
+    people)`). The conversation fallback names them too (`composing.conversation_fallback`).
+  - Site: sidebar subtitle and page description "Answers from real client calls"; help card
+    neutral; empty-page line names Prateek's/Paul's ground when they are loaded (Naren-only
+    text unchanged); follow-up hint "search the calls again"; the stored replies for
+    sequence/phrasing/improve no longer say Naren (mirrored in `converse.py`).
+  - Not changed: the legacy (non-COMPOSE) path's declines and the product name "Ask Naren".
+
 ## Decisions taken (2026-12-01/02)
 
 - **Additive only.** Naren's rows are never changed or deleted; every added row is tagged with its

@@ -118,6 +118,14 @@ KINDS = (SITUATION, FROM_CONVERSATION, CONVERSATION, TOPICS, FREQUENCY, CLARIFY,
 CONVERSATION_FALLBACK = ("Hi! Describe a client situation, or what a client said, and I'll "
                          "answer from how Naren handled it on his calls.")
 
+
+def conversation_fallback(people: list[str]) -> str:
+    """CONVERSATION_FALLBACK, naming whose calls are consulted when it is not Naren alone (B9)."""
+    if people == ["Naren"]:
+        return CONVERSATION_FALLBACK
+    return ("Hi! Describe a client situation, or what a client said, and I'll answer from how "
+            f"{_names(people)} handled it on their calls.")
+
 #: Echoed as `intake.intent` on every response from this path, so a stored response says
 #: which pipeline produced it.
 INTENT = "composed"
@@ -646,7 +654,8 @@ def _seconds_left(time_left) -> float | None:
 
 async def write(message: str, turns, searches: list[str], matches: list[Match],
                 playbooks: list[tuple[str, dict]], gateway, *, label_for, time_left=None,
-                carried_pairs: list[dict] = (), reworking: bool = False) -> dict:
+                carried_pairs: list[dict] = (), reworking: bool = False,
+                people: list[str] | None = None) -> dict:
     """Write and gate one answer.
 
     `matches` is what the searches found. On a rework (`FROM_CONVERSATION`) the writer also
@@ -663,7 +672,7 @@ async def write(message: str, turns, searches: list[str], matches: list[Match],
     sources, scenario_of = grounding_sources(pairs, playbooks)
 
     def declined(reason: str) -> dict:
-        return answering._decline(reason, matches[0], 1, label_for)
+        return answering._decline(reason, matches[0], 1, label_for, people)
 
     for attempt in range(answering.MAX_ATTEMPTS):
         left = _seconds_left(time_left)
@@ -817,7 +826,7 @@ async def _after_plan(message: str, turns, pool: RetrievalPool, gateway, the_pla
         # grounded -- and flagged so the page shows it as a reply rather than as a question
         # Ask Naren needs answered.
         return _echo({"outcome": answering.CLARIFY,
-                      "question": the_plan["reply"] or CONVERSATION_FALLBACK,
+                      "question": the_plan["reply"] or conversation_fallback(people),
                       "conversational": True}, message, the_plan, searched=False)
     if kind == OUT_OF_SCOPE and people == ["Naren"]:
         return _echo(answering.out_of_scope_decline(loaded_people(pool), people), message,
@@ -846,7 +855,8 @@ async def _after_plan(message: str, turns, pool: RetrievalPool, gateway, the_pla
                                              if k not in shown]
             written = await write(message, turns, the_plan["searches"], matches, playbooks,
                                   gateway, label_for=label_for, time_left=time_left,
-                                  carried_pairs=carried_pairs, reworking=True)
+                                  carried_pairs=carried_pairs, reworking=True,
+                                  people=people)
             return _echo(written, message, the_plan, carried=True)
         # Nothing to rework -- no earlier answer, or one that rested on nothing still
         # available. Search instead, on the planner's backup searches if it wrote any.
@@ -866,5 +876,5 @@ async def _after_plan(message: str, turns, pool: RetrievalPool, gateway, the_pla
     matches, playbooks = await gather(the_plan["searches"], pool,
                                       embed_query=embed_query, playbook_for=playbook_for)
     written = await write(message, turns, the_plan["searches"], matches, playbooks,
-                          gateway, label_for=label_for, time_left=time_left)
+                          gateway, label_for=label_for, time_left=time_left, people=people)
     return _echo(written, message, the_plan)

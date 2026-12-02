@@ -99,9 +99,17 @@ def account_from_domain(domain: str) -> str | None:
 
 
 def resolve_label(call_filename: str,
-                  account_index: Mapping[str, str] | None = None) -> str:
+                  account_index: Mapping[str, str] | None = None, *,
+                  account_first: bool = False) -> str:
     """The one function callers use. Never raises, never returns empty: the raw filename is
     always an acceptable answer, and is the answer whenever resolution would have to guess.
+
+    `account_first` (B7, 2026-12-03; set for other experts' calls only): a DATED call whose
+    filename names no account gets the sidecar's account in front -- "Avature · Patrick York
+    And Craig Fisher · 12 February 2025". About 195 of Prateek's calls are named after the
+    people on them, and the writer, told to name the client by the account beside a call,
+    could otherwise call a person "the client". Off for Naren's calls, so his labels -- and
+    the prompts that carry them -- are unchanged.
 
     `account_index` maps a call filename to an account name and is built by
     build_account_index from the recorded participant sidecars. Without it, opaque-UUID
@@ -126,6 +134,9 @@ def resolve_label(call_filename: str,
                 # No unambiguous account. The whole slug becomes the subject rather than
                 # having its leading tokens promoted to a client name they may not be.
                 parts = [humanize(slug)]
+                account = (account_index or {}).get(raw) if account_first else None
+                if account:
+                    parts = [account, *parts]
             return SEPARATOR.join([p for p in parts if p] + [date])
 
     if _UUID.match(stem):

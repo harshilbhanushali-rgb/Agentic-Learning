@@ -16,6 +16,9 @@ vi.mock('@/server/threads', () => ({ listThreads: (...a: unknown[]) => listThrea
 
 vi.mock('@/components/ask-naren/AskNaren', () => ({ AskNaren: () => null }));
 
+const loadedExperts = vi.fn(async () => ['naren', 'paul'] as string[] | null);
+vi.mock('@/server/experts', () => ({ loadedExperts: () => loadedExperts() }));
+
 const { default: AskNarenPage } = await import('./page');
 const { AskNaren } = await import('@/components/ask-naren/AskNaren');
 
@@ -46,6 +49,8 @@ describe('AskNarenPage', () => {
           turnCount: 2,
         },
       ],
+      // Who is loaded, from the service (B3): the chips are built from it.
+      loadedExperts: ['naren', 'paul'],
     });
     expect(requireUser).toHaveBeenCalledWith('/ask-naren');
     expect(listThreads).toHaveBeenCalledWith(theDb, 7);

@@ -907,9 +907,10 @@ def _answer(payload: dict, match: Match, rank: int, label_for) -> dict:
     }
 
 
-def _decline(reason: str, match: Match | None, rank: int, label_for) -> dict:
+def _decline(reason: str, match: Match | None, rank: int, label_for,
+             people: list[str] | None = None) -> dict:
     declined = {"outcome": DECLINED, "reason": reason,
-                "message": _decline_message(reason, match)}
+                "message": _decline_message(reason, match, people)}
     # Recorded even on a decline: the spec defers decline-rate calibration to real usage,
     # and that is only answerable later if each decline says how close the match it turned
     # down actually was. On a decline this is the NEAREST candidate (rank 1); no single
@@ -928,12 +929,25 @@ def experts_speaker(scenario_key: str) -> str:
     return experts.speaker(scenario_key)
 
 
-def _decline_message(reason: str, match: Match | None) -> str:
+def _decline_message(reason: str, match: Match | None,
+                     people: list[str] | None = None) -> str:
     """The fixed decline text, naming whose exchange was in play when it was not Naren's
     (Naren's text is returned unchanged). Rewrites only these fixed strings, never any
-    exchange text."""
+    exchange text.
+
+    `people`, when given, is whose calls were SEARCHED (B9, 2026-12-03): after a search of
+    Naren, Prateek and Paul, "No close match in Naren's calls" was wrong whenever the
+    nearest miss happened to be Naren's. ["Naren"] keeps his text exactly."""
     from ask_naren import experts
     text = _MESSAGES[reason]
+    if people and list(people) != ["Naren"]:
+        whose = f"{experts.join_names(people)}'s calls"
+        for old, new in (("what Naren actually said", "what was actually said"),
+                         ("what Naren said", "what was said"),
+                         ("Naren's calls", whose), ("his history", "them"),
+                         ("his calls", "those calls")):
+            text = text.replace(old, new)
+        return text
     key = (match.pair.get("scenario_key") if match is not None else None)
     if match is None or experts.is_naren(key):
         return text

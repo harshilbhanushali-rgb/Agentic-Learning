@@ -11,7 +11,7 @@ import { N10Mark, PRODUCT_NAME } from '@/components/ask-naren/N10Mark';
 import { SIDEBAR_SLOT_ID } from '@/components/sidebarSlot';
 import { SituationForm } from '@/components/ask-naren/SituationForm';
 import { ConsultPicker } from '@/components/ask-naren/ConsultPicker';
-import { type ExpertKey, availableFrom, consultPayload, loadConsult, saveConsult } from '@/lib/consult';
+import { CONSULTABLE, type ExpertKey, availableFrom, consultPayload, loadConsult, saveConsult } from '@/lib/consult';
 import { TurnActions } from '@/components/ask-naren/TurnActions';
 import { plainAnswer } from '@/components/ask-naren/plainAnswer';
 import { DeclineNotice } from '@/components/ask-naren/DeclineNotice';
@@ -76,6 +76,12 @@ interface Conversation {
 }
 
 const EMPTY: Conversation = { threadId: null, turns: [], detached: false };
+
+/** "Prateek’s and Paul’s": everyone loaded besides Naren, for the empty page's line. */
+function otherNames(available: readonly ExpertKey[]): string {
+  const names = CONSULTABLE.filter(e => e.key !== 'naren' && available.includes(e.key)).map(e => `${e.name}’s`);
+  return names.length <= 1 ? (names[0] ?? 'the others’') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
 
 export function AskNaren({
   user,
@@ -384,12 +390,26 @@ export function AskNaren({
               <SituationForm large value={draft} onChange={setDraft} onSubmit={ask} busy={asking !== null} />
             </div>
             {(help || flash) && <div className="flex w-full flex-col gap-4">{notices}</div>}
-            {!help && <CoverageStarters onPick={setDraft} />}
+            {!help && <CoverageStarters onPick={setDraft} consult={consult} />}
             <p className="max-w-[620px] text-center text-[13px] leading-relaxed text-ink-2">
-              {PRODUCT_NAME} answers from Naren&rsquo;s real client calls. Strongest on getting
-              clients contracted, integrated and live; thinner on rescuing a campaign that&rsquo;s
-              already running. When his calls don&rsquo;t cover something, it says so instead of
-              guessing.
+              {picking && available.includes('naren') ? (
+                // B9 (2026-12-03): with Prateek and Paul loaded, "Naren's calls" is not the
+                // whole of what it answers from.
+                <>
+                  {PRODUCT_NAME} answers from real client calls. Naren&rsquo;s are strongest on
+                  getting clients contracted, integrated and live, thinner on rescuing a campaign
+                  that&rsquo;s already running; {otherNames(available)} cover Joveo&rsquo;s
+                  products, including AI. When the calls don&rsquo;t cover something, it says so
+                  instead of guessing.
+                </>
+              ) : (
+                <>
+                  {PRODUCT_NAME} answers from Naren&rsquo;s real client calls. Strongest on getting
+                  clients contracted, integrated and live; thinner on rescuing a campaign that&rsquo;s
+                  already running. When his calls don&rsquo;t cover something, it says so instead of
+                  guessing.
+                </>
+              )}
             </p>
           </div>
         ) : (

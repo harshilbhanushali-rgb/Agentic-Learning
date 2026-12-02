@@ -74,7 +74,7 @@ export default function AppShell({
           <N10Mark size={32} />
           <div className="sidebar-org-text">
             <div className="sidebar-org-name">{PRODUCT_NAME}</div>
-            <div className="sidebar-org-ver" style={{ textTransform: 'none', letterSpacing: 0 }}>Answers from Naren&rsquo;s calls</div>
+            <div className="sidebar-org-ver" style={{ textTransform: 'none', letterSpacing: 0 }}>Answers from real client calls</div>
           </div>
         </Link>
 

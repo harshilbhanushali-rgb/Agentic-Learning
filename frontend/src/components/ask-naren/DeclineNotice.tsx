@@ -64,7 +64,7 @@ const COPY: Record<AskNarenDeclineReason, { heading: string; hint: string }> = {
     // The one decline whose useful next move is to ASK AGAIN, differently. A follow-up runs
     // no search at all — it is answered from the call the previous answer came from — so
     // this says Naren did not cover it THERE, not that nothing close exists anywhere.
-    hint: 'Ask it as a fresh question, in the client’s own words, and N10 will search his calls for a closer moment.',
+    hint: 'Ask it as a fresh question, in the client’s own words, and N10 will search the calls again for a closer moment.',
   },
   service_error: {
     heading: 'N10 is unavailable',

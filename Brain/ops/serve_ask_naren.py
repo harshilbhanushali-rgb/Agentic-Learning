@@ -70,6 +70,9 @@ DEFAULT_HOSTADDR = ""
 # These directories are gitignored and machine-local, so their absence must DEGRADE rather
 # than break: without them every UUID call cites its raw filename, exactly as before issue #4.
 SIDECAR_DIRS = ("recordings", "csm_recordings", "recordings_pull_keep", "recordings_pull_4yr")
+# Other experts' sidecars, one folder per expert under this one (B7, 2026-12-03). Without
+# them their UUID calls cite raw filenames and `where_else_seen` names no account for them.
+EXPERT_SIDECAR_ROOT = "recordings_experts"
 
 # THE PLAYBOOK SWITCH (issue #5, ADR 0001). OFF, and flipping it is a CODE EDIT here --
 # deliberately not an env var, a CLI flag or a request field:
@@ -530,7 +533,13 @@ def build_label_resolver():
     directories changed between them.
     """
     root = Path(__file__).resolve().parent.parent
-    index = citations.build_account_index(root / d for d in SIDECAR_DIRS)
+    expert_dirs = sorted(p for p in (root / EXPERT_SIDECAR_ROOT).glob("*") if p.is_dir())
+    # Naren's folders first: a call both he and an expert were on keeps his reading.
+    index = citations.build_account_index([*(root / d for d in SIDECAR_DIRS), *expert_dirs])
+    narens = {s.name[: -len(".speakers.json")] + ".txt"
+              for d in SIDECAR_DIRS for s in (root / d).glob("*.speakers.json")}
+    expert_calls = {s.name[: -len(".speakers.json")] + ".txt"
+                    for d in expert_dirs for s in d.glob("*.speakers.json")} - narens
     if index:
         print(f"[citations] {len(index)} UUID-named calls resolved to an account from "
               f"recorded participants", flush=True)
@@ -540,7 +549,8 @@ def build_label_resolver():
         # names no account. Thinner, not broken.
         print("[citations] no participant sidecars found -- UUID-named calls will cite "
               "their raw filename and name no account", flush=True)
-    return (lambda filename: citations.resolve_label(filename, index),
+    return (lambda filename: citations.resolve_label(
+                filename, index, account_first=(filename or "").strip() in expert_calls),
             lambda filename: citations.account_for(filename, index))
 
 

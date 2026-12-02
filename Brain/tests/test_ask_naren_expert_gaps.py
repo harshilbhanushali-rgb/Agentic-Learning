@@ -285,3 +285,38 @@ def test_b4_nothing_close_for_a_named_person_says_to_ask_without_naming():
     result, _ = _respond(Empty(), plan)
     assert result["reason"] == "no_close_match"
     assert "Paul's calls" in result["message"] and "without naming" in result["message"]
+
+
+# -- B7: call labels for experts' calls ---------------------------------------------------------
+
+def test_b7_an_experts_people_named_call_reads_as_its_account():
+    from ask_naren import citations
+    call = "20250212_patrick_york_and_craig_fisher_1a2b3c4d.txt"
+    index = {call: "Avature"}
+    assert citations.resolve_label(call, index) == "Patrick York And Craig Fisher · 12 February 2025"
+    assert (citations.resolve_label(call, index, account_first=True)
+            == "Avature · Patrick York And Craig Fisher · 12 February 2025")
+    # No account recorded, or the filename already names one: unchanged.
+    assert citations.resolve_label(call, {}, account_first=True) == citations.resolve_label(call)
+    named = "20240603_lhh_joveo_connect_session_2_7c90136e.txt"
+    assert (citations.resolve_label(named, {named: "Other"}, account_first=True)
+            == citations.resolve_label(named))
+
+
+# -- B9: wording ------------------------------------------------------------------------------
+
+def test_b9_a_decline_after_searching_everyone_names_everyone():
+    declined = {"declined": True, "answer": "", "quote": "", "cited_call": "", "used_calls": []}
+    plan = {"kind": "situation", "searches": ["where does the pixel go"], "question": "",
+            "reply": ""}
+    result, _ = _respond(_mixed_pool(), plan, declined, message="pixel?")
+    assert "Naren and Prateek's calls" in result["message"]
+    assert "No close match in Naren's calls" not in result["message"]
+    result, _ = _respond(_naren_pool(), plan, declined, message="pixel?")
+    assert result["message"] == answering._MESSAGES[answering.NO_CLOSE_MATCH]
+
+
+def test_b9_the_conversation_fallback_names_whom_it_answers_from():
+    assert composing.conversation_fallback(["Naren"]) == composing.CONVERSATION_FALLBACK
+    assert "Naren and Paul handled it on their calls" in composing.conversation_fallback(
+        ["Naren", "Paul"])

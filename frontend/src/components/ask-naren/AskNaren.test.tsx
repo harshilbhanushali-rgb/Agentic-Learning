@@ -576,6 +576,18 @@ describe('AskNaren Answer from chips follow who is loaded (B3)', () => {
     expect(askBodies()[0].experts).toBeUndefined();
   });
 
+  it('offers AI starters only when Prateek or Paul is ticked (B6)', async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem('ask-naren-consult', JSON.stringify(['naren']));
+    render(<AskNaren user={USER} initialThreads={[]} loadedExperts={['naren', 'prateek']} />);
+    const starters = await screen.findByRole('region', { name: 'Common questions' });
+    await waitFor(() => expect(starters).not.toHaveTextContent('AI products'));
+    await user.click(screen.getByRole('button', { name: /Prateek/ }));
+    expect(starters).toHaveTextContent('AI products');
+    expect(screen.getByText(/Prateek’s cover Joveo’s products/)).toBeInTheDocument();
+    window.localStorage.clear();
+  });
+
   it('shows everyone the site knows when the service could not say', () => {
     render(<AskNaren user={USER} initialThreads={[]} loadedExperts={null} />);
     expect(screen.getByRole('group', { name: 'Whose calls to answer from' })).toHaveTextContent('Prateek');
