@@ -114,8 +114,8 @@ def nothing_consulted_decline(named: bool = False) -> dict:
     more would not help -- asking without naming them would."""
     names = [name_of(k) for k in in_order(consulted() or ())]
     who = join_names(names) if names else "the people you chose"
-    advice = ("Ask again without naming them to search the calls you have ticked." if named
-              else "Tick more people to search their calls too.")
+    from ask_naren.composing import NAMED_ADVICE
+    advice = NAMED_ADVICE if named else "Tick more people to search their calls too."
     return {"outcome": "declined", "reason": "no_close_match",
             "message": (f"Nothing in {who}'s calls is close enough to this situation to answer "
                         f"from. {advice}")}

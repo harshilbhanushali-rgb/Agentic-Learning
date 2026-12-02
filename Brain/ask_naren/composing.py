@@ -38,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import json
+import re
 import sys
 import time
 import uuid
@@ -148,6 +149,9 @@ def plan_schema(loaded: list[str] | None = None) -> dict:
             "schema": {"type": "object", "additionalProperties": False,
                        "required": list(properties), "properties": properties}}
 
+
+#: Appended to a no-match decline for a question that NAMED whom to consult (B4).
+NAMED_ADVICE = "Ask again without naming them to search the calls you have ticked."
 
 # -- plan --------------------------------------------------------------------------------
 
@@ -300,7 +304,7 @@ def _usable_plan(payload: dict, message: str) -> dict:
             "experts": [str(n) for n in named] if isinstance(named, list) else []}
 
 
-def named_in_question(the_plan: dict, pool) -> frozenset[str] | None:
+def named_in_question(the_plan: dict, pool, message: str = "") -> frozenset[str] | None:
     """The expert keys the CSM's question asks for by name (B4, 2026-12-03), or None to
     leave the ticks as they are.
 
@@ -308,9 +312,14 @@ def named_in_question(the_plan: dict, pool) -> frozenset[str] | None:
     asked with only Naren ticked is a request for Paul, so it is answered from Paul's calls.
     Only people loaded in this Brain count. NAREN'S NAME ALONE NARROWS NOTHING: the tool is
     called Ask Naren, and "how would Naren reply" is how CSMs address it, not a request to
-    leave Prateek and Paul out."""
+    leave Prateek and Paul out.
+
+    A NAME COUNTS ONLY IF IT IS IN THIS MESSAGE (bug hunt, 2026-12-03): the planner's field
+    is a model's reading, and an earlier turn that named Paul, or a guess, must not override
+    the ticks on a message that names no one."""
     loaded = {experts.expert_of(p.get("scenario_key")) for p in getattr(pool, "pairs", ())}
-    keys = {str(n).strip().lower() for n in the_plan.get("experts") or ()} & loaded
+    said = set(re.findall(r"[a-z]+", message.lower()))
+    keys = {str(n).strip().lower() for n in the_plan.get("experts") or ()} & loaded & said
     if not keys or keys == {experts.NAREN}:
         return None
     return frozenset(keys)
@@ -747,7 +756,10 @@ def carried_material(turns, pool: RetrievalPool, playbook_for=None
     """What the last answer rested on: its exchange, if it cited one still in the pool, and
     the whole playbook of its situation. Both empty when the thread has nothing to rework."""
     last = threads.last_answer(turns)
-    if last is None:
+    if last is None or not experts.admits(last.scenario_key):
+        # Someone the CSM no longer consults (unticked since, or outside a named override):
+        # nothing is carried, and the rework searches whom they do consult (bug hunt,
+        # 2026-12-03).
         return [], []
     pair = (pool.by_pair_id(last.pair_id, call_filename=last.call_filename)
             if last.pair_id is not None else None)
@@ -790,7 +802,7 @@ async def respond(message: str, turns, pool: RetrievalPool, gateway, *, embed_qu
 async def _respond(message: str, turns, pool: RetrievalPool, gateway, *, embed_query,
                    label_for, playbook_for, scenarios_for, time_left) -> dict:
     the_plan = await plan(message, turns, gateway, consulted_people(pool), loaded_people(pool))
-    named = named_in_question(the_plan, pool)
+    named = named_in_question(the_plan, pool, message)
     if named is None:
         return await _after_plan(message, turns, pool, gateway, the_plan,
                                  embed_query=embed_query, label_for=label_for,
@@ -798,10 +810,15 @@ async def _respond(message: str, turns, pool: RetrievalPool, gateway, *, embed_q
                                  time_left=time_left)
     with experts.consulting(named):
         try:
-            return await _after_plan(message, turns, pool, gateway, the_plan,
-                                     embed_query=embed_query, label_for=label_for,
-                                     playbook_for=playbook_for, scenarios_for=scenarios_for,
-                                     time_left=time_left)
+            result = await _after_plan(message, turns, pool, gateway, the_plan,
+                                       embed_query=embed_query, label_for=label_for,
+                                       playbook_for=playbook_for, scenarios_for=scenarios_for,
+                                       time_left=time_left)
+            if result.get("reason") == answering.NO_CLOSE_MATCH:
+                # The writer found nothing in the named people's calls. Naming them overrode
+                # the ticks, so say so -- otherwise the CSM is left at a dead end.
+                result = {**result, "message": result["message"] + " " + NAMED_ADVICE}
+            return result
         except experts.NothingConsulted:
             # Answered HERE, while the named people are still the consult choice: the
             # route's own handler runs after it is undone and would name the ticks instead.

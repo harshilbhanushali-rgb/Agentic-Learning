@@ -249,11 +249,42 @@ def test_b4_a_named_expert_is_searched_alone_even_when_only_naren_is_ticked():
 
 def test_b4_narens_name_alone_narrows_nothing():
     pool = _mixed_pool()
-    assert composing.named_in_question({"experts": ["Naren"]}, pool) is None
-    assert composing.named_in_question({"experts": []}, pool) is None
-    assert composing.named_in_question({"experts": ["Paul"]}, pool) is None    # not loaded
-    assert composing.named_in_question({"experts": ["Naren", "Prateek"]}, pool) == {
+    msg = "How would Naren, Paul and Prateek handle it?"
+    assert composing.named_in_question({"experts": ["Naren"]}, pool, msg) is None
+    assert composing.named_in_question({"experts": []}, pool, msg) is None
+    assert composing.named_in_question({"experts": ["Paul"]}, pool, msg) is None  # not loaded
+    assert composing.named_in_question({"experts": ["Naren", "Prateek"]}, pool, msg) == {
         "naren", "prateek"}
+
+
+def test_b4_a_name_counts_only_when_this_message_says_it():
+    pool = _mixed_pool()
+    assert composing.named_in_question({"experts": ["Prateek"]}, pool,
+                                       "and what about pricing?") is None
+    assert composing.named_in_question({"experts": ["Prateek"]}, pool,
+                                       "what would prateek say?") == {"prateek"}
+
+
+def test_b4_a_writer_decline_for_a_named_person_says_naming_overrode_the_ticks():
+    plan = {"kind": "situation", "searches": ["which llm"], "question": "", "reply": "",
+            "experts": ["Prateek"]}
+    declined = {"declined": True, "answer": "", "quote": "", "cited_call": "", "used_calls": []}
+    result, _ = _respond(_mixed_pool(), plan, declined, message="how would Prateek do it?",
+                         consult=["naren"])
+    assert result["reason"] == "no_close_match"
+    assert result["message"].endswith(composing.NAMED_ADVICE)
+
+
+def test_a_rework_carries_nothing_from_someone_no_longer_consulted():
+    from ask_naren.threads import ThreadTurn
+    turn = ThreadTurn(message="m", outcome="answered", reply="r",
+                      scenario_key="prateek:ai_architecture", pair_id=2,
+                      call_filename="prateek.txt")
+    pool = _mixed_pool()
+    with experts.consulting(["naren"]):
+        assert composing.carried_material((turn,), pool) == ([], [])
+    pairs, _ = composing.carried_material((turn,), pool)
+    assert [p["pair_id"] for p in pairs] == [2]
 
 
 def test_b4_what_does_prateek_cover_lists_only_his_topics():
@@ -282,7 +313,7 @@ def test_b4_nothing_close_for_a_named_person_says_to_ask_without_naming():
 
         async def topk(self, *_a, **_k):
             raise experts.NothingConsulted()
-    result, _ = _respond(Empty(), plan)
+    result, _ = _respond(Empty(), plan, message="how would Prateek or Paul handle it?")
     assert result["reason"] == "no_close_match"
     assert "Paul's calls" in result["message"] and "without naming" in result["message"]
 

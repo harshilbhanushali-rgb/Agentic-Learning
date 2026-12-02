@@ -533,7 +533,10 @@ def build_label_resolver():
     directories changed between them.
     """
     root = Path(__file__).resolve().parent.parent
-    expert_dirs = sorted(p for p in (root / EXPERT_SIDECAR_ROOT).glob("*") if p.is_dir())
+    # Only folders named by an expert key ("prateek"); working folders beside them
+    # ("prateek_pull", "prateek_excluded_hiring") hold calls that are not in the Brain.
+    expert_dirs = sorted(p for p in (root / EXPERT_SIDECAR_ROOT).glob("*")
+                         if p.is_dir() and p.name.isalpha() and p.name.islower())
     # Naren's folders first: a call both he and an expert were on keeps his reading.
     index = citations.build_account_index([*(root / d for d in SIDECAR_DIRS), *expert_dirs])
     narens = {s.name[: -len(".speakers.json")] + ".txt"

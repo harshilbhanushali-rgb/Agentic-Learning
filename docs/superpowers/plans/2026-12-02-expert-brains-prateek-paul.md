@@ -202,6 +202,58 @@ once run.
     sequence/phrasing/improve no longer say Naren (mirrored in `converse.py`).
   - Not changed: the legacy (non-COMPOSE) path's declines and the product name "Ask Naren".
 
+### Measured on staging (2026-12-03, personal key, :8788, all of B plus A's quote rule loaded)
+
+Runs are in the main checkout's git-ignored `ask-naren/golden/recordings/runs/`
+(`gaps-2026-12-03.*`, `gaps-golden-run{1,2}.*`, `gaps-ab/`).
+
+- `GET /experts`: Naren 7,182, Paul 403, Prateek 3,539 (sum 11,124 = the pool). `/verify`: all
+  checks pass, `answerable_pairs_by_expert` the same three numbers.
+- The 14 checks in `experts-gaps-2026-12-03.json`, all as expected:
+  - G01 (the incident, bare): answered from Prateek; the quote is his "we don't train anything"
+    line, the answer's central claim.
+  - G02: Naren only -> decline naming Paul and Prateek to tick; the SAME thread with everyone
+    -> answered from Prateek (the stored decline no longer poisons the re-ask).
+  - G03, G04, G06: answered from Prateek. G07 (off-topic, everyone): planner said out_of_scope,
+    searched, writer declined, "No close match in Naren, Paul and Prateek's calls".
+    G08 (off-topic, Naren only): no search, decline names whom to tick.
+  - G09: what comes up most, everyone: Naren, Paul, Prateek in turn x4. G10 (Naren only): 12
+    of Naren's. G11: "How would Paul..." -> Paul. G12: naming Prateek with only Naren ticked
+    -> Prateek. G13: "What does Prateek cover?" -> his topics only. G14: naming Naren ->
+    answered, not narrowed.
+  - Seen, not caused here: G05 (a credit-pricing question, Naren only) was answered from
+    Naren's calls about job-board PUBLISHER credits, presented as "our pricing" -- the known
+    right-topic-different-question failure (`ask-naren/docs/findings/answer-failure-modes.md`).
+- Golden set, 2 runs, blind Sonnet reader, names masked:
+  - Read 1 (baseline + B runs): calibration passed (2 off, the usual 01/05); B 19/22 and
+    19/22, 0 fails. Below the 21 recorded on 2026-12-02 -- but the other session's read the
+    same day graded HEAD's runs 19/22 too, so that reader was stricter, not the code worse.
+  - Read 2, ONE packet with HEAD's two runs (the quote session's before-runs) and B's two:
+    calibration passed (2 off); B 17 + 19 = 36, HEAD 19 + 18 = 37, 0 fails anywhere. B's
+    two lower grades (06, 11 in run 1) passed in its other run and in both HEAD runs:
+    run-to-run variance. Release bar (16) met by every run.
+
+### Bug hunt (2026-12-03, one subagent, read-only) and what was done
+
+No crash, contextvar leak or ordering fault; the page's `available`/`consult` state has no
+effect loop or hydration mismatch; an old or down service gives the full chips. Findings:
+1. The deploy repo's own `serve_ask_naren.py` uses `experts.roster`, `serve(experts=)` and
+   `resolve_label(account_first=)`: it must ship WITH the synced `ask_naren/` (it does, one PR).
+   The expert-folder filter (`isalpha`/`islower`: skip `prateek_pull`-style working folders)
+   is now committed upstream too.
+2. FIXED. A no-match from the WRITER for a named person said nothing about the naming override;
+   `composing.NAMED_ADVICE` is now appended to any no-match decline under a named override.
+3. FIXED. A planner-named person now counts only if the name is in THIS message
+   (`named_in_question(..., message)`), so a model guess or an earlier turn cannot override
+   the ticks.
+4. ACCEPTED, deliberate: the site copy (help card, sidebar, decline hints) changed for every
+   deployment, Naren-only included, and the stored replies for sequence/phrasing/improve
+   changed text (only pre-COMPOSE threads hold those turns).
+5. ACCEPTED, low: while the service host hangs (rather than refusing), a page load can wait
+   up to the 5s `/health` probe once per 30s before falling back to the full chips.
+- Older, made easier to hit by B4, FIXED: `carried_material` ignored the consult choice; a
+  rework now carries nothing from someone not consulted and searches instead.
+
 ## Decisions taken (2026-12-01/02)
 
 - **Additive only.** Naren's rows are never changed or deleted; every added row is tagged with its
