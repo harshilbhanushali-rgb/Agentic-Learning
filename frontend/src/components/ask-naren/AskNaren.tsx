@@ -10,6 +10,8 @@ import { createPortal } from 'react-dom';
 import { N10Mark, PRODUCT_NAME } from '@/components/ask-naren/N10Mark';
 import { SIDEBAR_SLOT_ID } from '@/components/sidebarSlot';
 import { SituationForm } from '@/components/ask-naren/SituationForm';
+import { ConsultPicker } from '@/components/ask-naren/ConsultPicker';
+import { CONSULTABLE, type ExpertKey, consultPayload, loadConsult, saveConsult } from '@/lib/consult';
 import { TurnActions } from '@/components/ask-naren/TurnActions';
 import { plainAnswer } from '@/components/ask-naren/plainAnswer';
 import { DeclineNotice } from '@/components/ask-naren/DeclineNotice';
@@ -83,6 +85,11 @@ export function AskNaren({
   initialThreads: ThreadSummaryJson[];
 }) {
   const [draft, setDraft] = useState('');
+  // Whom to consult. Everyone until the remembered choice is read, after mount: reading
+  // storage during render would differ between server and browser.
+  const [consult, setConsult] = useState<ExpertKey[]>(() => CONSULTABLE.map(e => e.key));
+  useEffect(() => { setConsult(loadConsult()); }, []);
+  const chooseConsult = (next: ExpertKey[]) => { setConsult(next); saveConsult(next); };
   const [threads, setThreads] = useState(initialThreads);
   const [railStale, setRailStale] = useState(false);
   const [conversation, setConversation] = useState<Conversation>(EMPTY);
@@ -217,7 +224,7 @@ export function AskNaren({
     setFlash(null);
     setNote(null);
 
-    const r = await api.ask(asked, from.threadId);
+    const r = await api.ask(asked, from.threadId, consultPayload(consult));
     if (r.kind === 'signed_out') {
       signInAgain(from.threadId, asked);
       return;
@@ -364,7 +371,10 @@ export function AskNaren({
                 {note}
               </p>
             )}
-            <SituationForm large value={draft} onChange={setDraft} onSubmit={ask} busy={asking !== null} />
+            <div className="flex w-full flex-col gap-2">
+              <ConsultPicker value={consult} onChange={chooseConsult} disabled={asking !== null} />
+              <SituationForm large value={draft} onChange={setDraft} onSubmit={ask} busy={asking !== null} />
+            </div>
             {(help || flash) && <div className="flex w-full flex-col gap-4">{notices}</div>}
             {!help && <CoverageStarters onPick={setDraft} />}
             <p className="max-w-[620px] text-center text-[13px] leading-relaxed text-ink-2">
@@ -459,6 +469,7 @@ export function AskNaren({
                   {note}
                 </p>
               )}
+              <ConsultPicker value={consult} onChange={chooseConsult} disabled={asking !== null} />
               <SituationForm value={draft} onChange={setDraft} onSubmit={ask} busy={asking !== null} />
             </div>
           </>

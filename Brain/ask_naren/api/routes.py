@@ -158,8 +158,12 @@ async def ask(body: AskRequest, request: Request, gate: GateDep,
     The answerer's response is sent AS IT COMPOSED IT, not through `AskResponse` -- see
     `models` for why the response models document rather than filter.
     """
-    answer = await unless_abandoned(
-        admit_and_answer(answerer, body.situation, body.turns(), gate), request.receive)
+    # Whom the CSM chose to consult rides with the answer as context, as its deadline does:
+    # the work task created inside copies it (ask_naren/experts.consulting).
+    from ask_naren import experts
+    with experts.consulting(body.experts):
+        answer = await unless_abandoned(
+            admit_and_answer(answerer, body.situation, body.turns(), gate), request.receive)
     if answer is None:
         # THE CALLER IS GONE. Nothing useful can be sent; this empty response exists only
         # so the framework has something to return on a socket that no longer exists.

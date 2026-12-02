@@ -82,6 +82,8 @@ def discovery(scenarios: list[dict]) -> dict:
     populated for this taxonomy. The grouping code stays because it is correct the day the
     field is.
     """
+    from ask_naren import experts   # only whom the CSM chose to consult (2026-12-02)
+    scenarios = [s for s in scenarios if experts.admits(s["scenario_key"])]
     groups: dict[str, list[dict]] = {}
     for scenario in scenarios:
         topic = (scenario.get("primary_topic") or "").strip()
@@ -112,17 +114,31 @@ def frequency(scenarios: list[dict], top_n: int = FREQUENCY_TOP_N) -> dict:
     calls talk about it, which is a fact about what was recorded and routed as much as about
     what clients raise. Ask Naren has no client-facing telemetry to say more than that.
     """
-    # Naren's topics only: each expert's support_calls counts THEIR corpus, so ranking one
-    # expert's topics against another's compares two different denominators, and the basis
-    # below promises "Naren's recorded calls".
+    # Only whom the CSM chose to consult (ask_naren/experts.consulting). Naren's topics are
+    # ranked on support_calls exactly as before; once other experts are in the list, on
+    # call_coverage -- the SHARE of that person's own calls -- because each expert's
+    # support_calls counts a different corpus and raw counts would compare unlike things.
     from ask_naren import experts
+    chosen = [s for s in scenarios if experts.admits(s["scenario_key"])]
+    names = sorted({experts.speaker(s["scenario_key"]) for s in chosen})
+    naren_only = names in ([], ["Naren"])
     ranked = sorted(
         ({"scenario_key": s["scenario_key"],
           "description": (s.get("business_description") or "").strip(),
           "support_calls": s.get("support_calls") or 0,
           "call_coverage": s.get("call_coverage")}
-         for s in scenarios if experts.is_naren(s["scenario_key"])),
-        key=lambda s: (-s["support_calls"], s["scenario_key"]))
+         for s in chosen),
+        key=(lambda s: (-s["support_calls"], s["scenario_key"])) if naren_only else
+            (lambda s: (-(s["call_coverage"] or 0), -s["support_calls"], s["scenario_key"])))
+    if not naren_only:
+        who = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+        return {
+            "outcome": RENDERED, "kind": FREQUENCY, "scenarios": ranked[:top_n],
+            "total": len(ranked),
+            "basis": (f"Ranked by the share of each person's recorded calls a situation was "
+                      f"drawn from ({who}, each counted against their own calls). That is a "
+                      f"fact about these recordings, not about how often clients raise it."),
+        }
     return {
         "outcome": RENDERED,
         "kind": FREQUENCY,

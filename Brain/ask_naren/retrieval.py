@@ -232,14 +232,31 @@ class RetrievalPool:
         """
         if not self.pairs:
             raise ValueError("retrieval pool is empty -- refusing to answer from nothing")
+        # WHOM THE CSM CHOSE TO CONSULT (ask_naren/experts.consulting, 2026-12-02). The
+        # narrowing goes INTO the search, not only after it: with only a post-filter, a
+        # "Paul only" question would get a ranking full of Naren's closer exchanges and
+        # nothing left. A store that cannot filter by topic is asked for the whole ranking.
+        from ask_naren import experts
+        chosen = experts.consulted()
+        depth, narrowing = _overfetch(k), {}
+        if chosen is not None:
+            keys = sorted({p["scenario_key"] for p in self.pairs
+                           if experts.expert_of(p["scenario_key"]) in chosen})
+            if not keys:
+                raise experts.NothingConsulted()
+            narrowing = {"scenario_keys": keys}
+            if not getattr(self._store, "FILTERS_BY_SCENARIO", False):
+                depth = len(self.pairs)
         matches: list[Match] = []
-        for pair_id, score in await self._store.search(query_vec, _overfetch(k)):
+        for pair_id, score in await self._store.search(query_vec, depth, **narrowing):
             pair = self._by_pair_id_str.get(str(pair_id))
-            if pair is None:
+            if pair is None or not experts.admits(pair.get("scenario_key")):
                 continue
             matches.append(Match(pair=pair, cosine=float(score)))
             if len(matches) == k:
                 break
+        if not matches and chosen is not None:
+            raise experts.NothingConsulted()
         return matches
 
 

@@ -23,6 +23,7 @@ Evidence for every number here: `Brain/docs/findings/expert-brains-corpus-and-pa
 | 8 Ask Naren names whose answer it is | done in code (not deployed): every live prompt, the citation (`expert`), the site's labels; Naren-only prompts byte-identical (checked against the previous commit) | |
 | 9 measure on staging | **done 2026-12-02**: golden 21/20 with vs 16/17 without (no regression); expert set 11–1–2 for with-experts (findings §4c) | |
 | 10 into production | `POST /admin/setup/experts` built (the existing setup route; README "Adding another expert to production"); rehearsed 2026-12-02 on a scratch database made like production: 7,167 exchanges + vectors, 71 playbooks in 72s, Naren identical, second run refused. Bug hunt: lock timeout, prefix check, time-zone-proof fingerprint added. Not deployed | |
+| 8b "Consult" picker (operator, 2026-12-02 evening) | built: any combination of Naren/Prateek/Paul above the question box, remembered per browser; `experts` in the request; the search is narrowed in the database query; topic lists follow it; ticking only people with nothing close is a decline. Follow-ups keep the earlier answer's source even if the ticks change. Bundled into the same release as step 10 (operator's call) | |
 | 11–12 | not started | |
 
 Nothing has been written to any database. Steps 0–5 are committed on `feat/expert-brains`

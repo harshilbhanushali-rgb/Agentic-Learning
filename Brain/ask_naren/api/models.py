@@ -47,6 +47,13 @@ class AskRequest(BaseModel):
                     "or null means a new thread. A thread that is present and malformed is "
                     "a 400, never ignored: it means the caller and the service disagree "
                     "about the shape.")
+    experts: list[str] | None = Field(
+        default=None, max_length=20,
+        description="Whom to consult (2026-12-02): expert keys such as 'naren', 'prateek', "
+                    "'paul'. Only their exchanges and playbooks are searched. Absent, null or "
+                    "empty means everyone. A key the Brain does not hold simply matches "
+                    "nothing.",
+        examples=[["naren", "prateek"]])
 
     @field_validator("situation")
     @classmethod

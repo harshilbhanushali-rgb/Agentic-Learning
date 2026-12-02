@@ -396,3 +396,23 @@ describe('the service-identity gate', () => {
     expect(logged.mock.calls.flat().join(' ')).toMatch(/question NOT sent: .*joveo\.prod\.com/);
   });
 });
+
+describe('POST /api/ask-naren: whom to consult (2026-12-02)', () => {
+  it('forwards the chosen experts, and nothing when the browser sent none', async () => {
+    const { token } = await signedIn();
+    await ask(token, { situation: 'ai interview fraud', thread_id: null, experts: ['prateek', 'paul'] });
+    expect(forwarded()).toEqual({ situation: 'ai interview fraud', thread: [], experts: ['prateek', 'paul'] });
+    await ask(token, { situation: 'ai interview fraud', thread_id: null });
+    expect(forwarded(1)).toEqual({ situation: 'ai interview fraud', thread: [] });
+  });
+
+  it('a malformed choice is a 400 and nothing is forwarded', async () => {
+    const { token } = await signedIn();
+    for (const experts of ['prateek', [1], Array(21).fill('naren'), ['']]) {
+      const res = await ask(token, { situation: 's', thread_id: null, experts });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'invalid_experts' });
+    }
+    expect(upstream).not.toHaveBeenCalled();
+  });
+});
