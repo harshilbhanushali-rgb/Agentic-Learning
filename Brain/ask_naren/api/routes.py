@@ -95,8 +95,9 @@ async def start_setup(step: str, request: Request, jobs: SetupDep) -> JSONRespon
     if (refusal := _setup_refusal(jobs, request)) is not None:
         return refusal
     from ask_naren.db.admin_setup import STEPS
-    if step not in STEPS:
-        return JSONResponse({"status": "unknown_step", "steps": list(STEPS)}, status_code=400)
+    allowed = list(getattr(jobs, "steps", STEPS))    # a deployment may turn on only some
+    if step not in allowed:
+        return JSONResponse({"status": "unknown_step", "steps": allowed}, status_code=400)
     if not jobs.start(step):
         return JSONResponse({"status": "busy", **jobs.snapshot()}, status_code=409)
     return JSONResponse({"status": "started", "step": step,

@@ -507,18 +507,25 @@ RUNNERS = {"brain": run_brain, "logins": run_logins, "experts": run_experts}
 class SetupJobs:
     """At most one step running at a time; its log and outcome kept for GET /admin/setup."""
 
-    def __init__(self, token: str, runners=None):
+    def __init__(self, token: str, runners=None, steps: tuple[str, ...] | None = None):
         if len(token) < MIN_TOKEN_CHARS:
             raise ValueError(f"{TOKEN_ENV} must be at least {MIN_TOKEN_CHARS} characters")
         self._token = token.encode()
-        self._runners = runners or RUNNERS
+        runners = runners or RUNNERS
+        unknown = set(steps or ()) - set(runners)
+        if unknown:
+            raise ValueError(f"unknown setup steps {sorted(unknown)}")
+        #: Only these steps can be started. A deployment that needs ONE step again (production
+        #: after 2026-11-24 needs only `experts`) turns on just that, and the others stay 404.
+        self._runners = {s: runners[s] for s in steps} if steps else runners
+        self.steps = tuple(self._runners)
         self._lock = threading.Lock()
         self._task: asyncio.Task | None = None
         self.state = {"step": None, "status": "idle", "started_at": None,
                       "finished_at": None, "result": None, "error": None, "log": []}
 
     @classmethod
-    def from_env(cls) -> "SetupJobs | None":
+    def from_env(cls, steps: tuple[str, ...] | None = None) -> "SetupJobs | None":
         token = os.environ.get(TOKEN_ENV, "").strip()
         if not token:
             return None
@@ -526,9 +533,10 @@ class SetupJobs:
             print(f"[setup] {TOKEN_ENV} is shorter than {MIN_TOKEN_CHARS} characters -- "
                   f"POST /admin/setup stays OFF", flush=True)
             return None
-        print("[setup] POST /admin/setup is ON -- remove the setup settings after cutover",
-              flush=True)
-        return cls(token)
+        jobs = cls(token, steps=steps)
+        print(f"[setup] POST /admin/setup is ON for {list(jobs.steps)} -- turn it off again "
+              f"when done", flush=True)
+        return jobs
 
     def authorised(self, header: str | None) -> bool:
         given = (header or "").removeprefix("Bearer ").strip().encode()

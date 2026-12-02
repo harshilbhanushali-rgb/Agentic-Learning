@@ -310,3 +310,17 @@ def test_an_expert_copy_needs_a_source_and_refuses_one_database_as_both(monkeypa
     monkeypatch.setenv("ASK_NAREN_SETUP_BRAIN_FROM", "postgresql://svc:x@h/db")
     with pytest.raises(CopyRefused, match="same database"):
         setup.run_experts(lambda line: None)
+
+
+def test_a_deployment_can_turn_on_only_the_experts_step():
+    jobs = setup.SetupJobs(TOKEN, steps=("experts",))
+    assert jobs.steps == ("experts",)
+
+    async def go():
+        async with _client(jobs) as c:
+            return (await c.post("/admin/setup/brain", headers=_auth()))
+    r = asyncio.run(go())
+    assert r.status_code == 400 and r.json()["steps"] == ["experts"]
+    assert jobs.state["status"] == "idle"
+    with pytest.raises(ValueError, match="unknown"):
+        setup.SetupJobs(TOKEN, steps=("everything",))
