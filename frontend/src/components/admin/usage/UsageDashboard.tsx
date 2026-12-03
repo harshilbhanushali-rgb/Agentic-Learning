@@ -262,7 +262,7 @@ function Outcomes({ r }: { r: UsageReport }) {
     { label: 'Declined', n: declined, color: 'var(--chart-declined)' },
   ].filter(p => p.n > 0);
   const reasons = [
-    { label: 'Nothing close in Naren’s calls', hint: 'a coverage gap', n: r.declines.gap },
+    { label: 'Nothing close in the calls', hint: 'a coverage gap', n: r.declines.gap },
     { label: 'Too busy', hint: 'too many people asking at once', n: r.declines.busy },
     { label: 'Something broke', hint: 'a service or network error', n: r.declines.broke },
   ];
@@ -371,7 +371,7 @@ function Topics({ r }: { r: UsageReport }) {
     <Card
       id="h-topics"
       title="What they ask about"
-      sub="By the situation in Naren’s calls that the answer drew on. A low “liked” shows where answers are weakest."
+      sub="By the situation in the calls that the answer drew on. A low “liked” shows where answers are weakest."
       className="flex-[1_1_400px]"
     >
       {shown.length === 0 ? (
@@ -455,7 +455,7 @@ function Gaps({ r, now }: { r: UsageReport; now: Date }) {
   return (
     <Card
       id="h-gaps"
-      title="Questions Naren’s calls don’t cover"
+      title="Questions the calls don’t cover"
       sub={`Declined because nothing close enough was found — ${r.declines.gap} in this period. Busy and error declines are left out.`}
       className="flex-[1_1_480px]"
     >
