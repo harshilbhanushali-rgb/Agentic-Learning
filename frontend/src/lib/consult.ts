@@ -70,6 +70,15 @@ export function toggleConsult(keys: ExpertKey[], key: ExpertKey, available: read
   return available.filter(k => k === key || keys.includes(k));
 }
 
+/** "Prateek’s", "Naren’s and Paul’s": whose calls the waiting line says are searched. Names
+ *  the ticked among those loaded, so it never claims a search the question did not ask for. */
+export function searchedCalls(keys: ExpertKey[], available: readonly ExpertKey[] = ALL): string {
+  const ticked = known(keys, available);
+  const names = CONSULTABLE.filter(e => (ticked.length ? ticked : available).includes(e.key))
+    .map(e => `${e.name}’s`);
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0] ?? '';
+}
+
 /** "Everyone", "Paul only", or "Naren + Prateek": the line beside the chips. */
 export function consultSummary(keys: ExpertKey[], available: readonly ExpertKey[] = ALL): string {
   const names = CONSULTABLE.filter(e => available.includes(e.key) && keys.includes(e.key)).map(e => e.name);

@@ -11,7 +11,7 @@ import { N10Mark, PRODUCT_NAME } from '@/components/ask-naren/N10Mark';
 import { SIDEBAR_SLOT_ID } from '@/components/sidebarSlot';
 import { SituationForm } from '@/components/ask-naren/SituationForm';
 import { ConsultPicker } from '@/components/ask-naren/ConsultPicker';
-import { CONSULTABLE, type ExpertKey, availableFrom, consultPayload, loadConsult, saveConsult } from '@/lib/consult';
+import { CONSULTABLE, type ExpertKey, availableFrom, consultPayload, loadConsult, saveConsult, searchedCalls } from '@/lib/consult';
 import { TurnActions } from '@/components/ask-naren/TurnActions';
 import { plainAnswer } from '@/components/ask-naren/plainAnswer';
 import { DeclineNotice } from '@/components/ask-naren/DeclineNotice';
@@ -451,7 +451,7 @@ export function AskNaren({
                       <Reply>
                         <p className="flex items-center gap-3 pt-0.5 text-[15px] text-ink-2">
                           <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-primary" aria-hidden="true" />
-                          Searching Naren&rsquo;s calls for the closest exchange&hellip;
+                          Searching {searchedCalls(consult, available)} calls for the closest exchange&hellip;
                         </p>
                       </Reply>
                     </div>

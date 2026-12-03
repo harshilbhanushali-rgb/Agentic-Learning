@@ -36,6 +36,17 @@ describe('the line beside the chips', () => {
   });
 });
 
+describe('whose calls the waiting line says are searched', () => {
+  it('names exactly who is ticked among those loaded', async () => {
+    const { searchedCalls } = await import('@/lib/consult');
+    expect(searchedCalls(['naren'])).toBe('Naren’s');
+    expect(searchedCalls(['prateek'])).toBe('Prateek’s');
+    expect(searchedCalls(['naren', 'paul'])).toBe('Naren’s and Paul’s');
+    expect(searchedCalls(['naren', 'prateek', 'paul'])).toBe('Naren’s, Prateek’s and Paul’s');
+    expect(searchedCalls(['prateek'], ['naren'])).toBe('Naren’s');
+  });
+});
+
 describe('only who the service says is loaded (B3)', () => {
   it('builds the chips from the service, and everyone the site knows when it cannot ask', () => {
     expect(availableFrom(['naren'])).toEqual(['naren']);
