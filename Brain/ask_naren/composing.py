@@ -568,10 +568,11 @@ def build_write_prompt(message: str, turns, searches: list[str], pairs: list[dic
         ('  "quote": a verbatim substring copied from ONE "... replied" or "... said" '
          if others else
          '  "quote": a verbatim substring copied from ONE "Naren replied" or "Naren said" ')
-        + "line above, one or two sentences long: the part the answer most rests on, copied "
-        "exactly -- " + ("never from a move's own description, a 'when it comes up', or a "
-                         "watch-out line" if WRITER_STATES_THE_WHY else
-                         "never from a move, a 'when it comes up', or a watch-out line")
+        + "line above, one or two sentences long: the line that backs the answer's central "
+        "claim, never an aside, copied exactly -- "
+        + ("never from a move's own description, a 'when it comes up', or a "
+           "watch-out line" if WRITER_STATES_THE_WHY else
+           "never from a move, a 'when it comes up', or a watch-out line")
         + (", which are summaries rather than anyone's own words (empty string if declined),"
            if others else
            ", which are summaries rather than his words (empty string if declined),"),
