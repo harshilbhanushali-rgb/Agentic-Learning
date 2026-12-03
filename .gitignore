@@ -85,3 +85,7 @@ Brain/artifacts/*
 .superpowers/
 .impeccable/critique/
 .impeccable/live/
+
+# Brain MCP suggested courses: names Prateek's and Paul's situations, some of which
+# describe partner deals -- kept off this PUBLIC repo (decided 2026-12-04). Local only.
+Brain/buckets.yaml
