@@ -252,10 +252,10 @@ describe('AskNaren: the thread is the server’s', () => {
     renderPage();
 
     await ask(user, 'second situation');
-    expect(await screen.findByText(/Searching Naren’s calls/)).toBeInTheDocument();
+    expect(await screen.findByText(/Searching .+ calls/)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /New question/ }));
-    expect(screen.queryByText(/Searching Naren’s calls/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Searching .+ calls/)).not.toBeInTheDocument();
 
     late.resolve(reply(answer({ answer: 'late answer' }), 200, recorded(9, 1)));
     // The turn WAS recorded in the thread it was asked in, so the rail learns about it.
@@ -365,7 +365,7 @@ describe('AskNaren rail', () => {
     expect(await screen.findByText('first question')).toBeInTheDocument();
     expect(screen.getByText('second question')).toBeInTheDocument();
     expect(screen.getByText('What Naren said on the call')).toBeInTheDocument();
-    expect(screen.getByText('Outside what Naren’s calls cover')).toBeInTheDocument();
+    expect(screen.getByText('Outside what these calls cover')).toBeInTheDocument();
     // The carried scenario comes from the answered turn, past the later decline.
     expect(screen.getByText(/Following up on/).closest('p')).toHaveTextContent(
       'Following up on performance pushback, last asked 1 hour ago.',
@@ -556,6 +556,41 @@ describe('AskNaren chat layout', () => {
     const answer = await screen.findByText('What Naren said on the call');
     const box = screen.getByLabelText('Your question');
     expect(answer.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+describe('AskNaren Answer from chips follow who is loaded (B3)', () => {
+  it('shows a chip only for each loaded expert', () => {
+    render(<AskNaren user={USER} initialThreads={[]} loadedExperts={['naren', 'paul']} />);
+    const group = screen.getByRole('group', { name: 'Whose calls to answer from' });
+    expect(group).toHaveTextContent('Naren');
+    expect(group).toHaveTextContent('Paul');
+    expect(group).not.toHaveTextContent('Prateek');
+  });
+
+  it('shows no picker when only Naren is loaded, and sends no choice', async () => {
+    const user = userEvent.setup();
+    render(<AskNaren user={USER} initialThreads={[]} loadedExperts={['naren']} />);
+    expect(screen.queryByRole('group', { name: 'Whose calls to answer from' })).not.toBeInTheDocument();
+    await ask(user);
+    expect(askBodies()[0].experts).toBeUndefined();
+  });
+
+  it('offers AI starters only when Prateek or Paul is ticked (B6)', async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem('ask-naren-consult', JSON.stringify(['naren']));
+    render(<AskNaren user={USER} initialThreads={[]} loadedExperts={['naren', 'prateek']} />);
+    const starters = await screen.findByRole('region', { name: 'Common questions' });
+    await waitFor(() => expect(starters).not.toHaveTextContent('AI products'));
+    await user.click(screen.getByRole('button', { name: /Prateek/ }));
+    expect(starters).toHaveTextContent('AI products');
+    expect(screen.getByText(/Prateek’s cover Joveo’s products/)).toBeInTheDocument();
+    window.localStorage.clear();
+  });
+
+  it('shows everyone the site knows when the service could not say', () => {
+    render(<AskNaren user={USER} initialThreads={[]} loadedExperts={null} />);
+    expect(screen.getByRole('group', { name: 'Whose calls to answer from' })).toHaveTextContent('Prateek');
   });
 });
 

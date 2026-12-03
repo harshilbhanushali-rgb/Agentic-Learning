@@ -1,6 +1,7 @@
 import { AskNaren } from '@/components/ask-naren/AskNaren';
 import { requireUser } from '@/server/auth/current-user';
 import { db } from '@/server/db';
+import { loadedExperts } from '@/server/experts';
 import { listThreads } from '@/server/threads';
 import { summaryJson } from '@/lib/thread';
 
@@ -13,9 +14,18 @@ import { summaryJson } from '@/lib/thread';
  * The rail arrives with the page (#39) -- this user's threads only, newest first -- and no
  * thread is opened: sign-in lands on an empty box. A store fault in either read throws, and
  * `error.tsx` beside this file says so in the tool's own words (#40).
+ *
+ * Who is loaded in the Brain comes with it too (B3): the "Answer from" chips are built from
+ * the service's `GET /experts`, or are the full set when the service cannot say.
  */
 export default async function AskNarenPage() {
   const user = await requireUser('/ask-naren');
-  const threads = await listThreads(db(), user.id);
-  return <AskNaren user={{ id: user.id, name: user.name }} initialThreads={threads.map(summaryJson)} />;
+  const [threads, experts] = await Promise.all([listThreads(db(), user.id), loadedExperts()]);
+  return (
+    <AskNaren
+      user={{ id: user.id, name: user.name }}
+      initialThreads={threads.map(summaryJson)}
+      loadedExperts={experts}
+    />
+  );
 }

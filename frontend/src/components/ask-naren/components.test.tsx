@@ -85,9 +85,10 @@ describe('DeclineNotice', () => {
     expect(screen.getByText('N10 is unavailable')).toBeInTheDocument();
   });
 
-  it('tells a CSM when rewording cannot help', () => {
+  it('points an out-of-scope question at product owners without calling it hopeless', () => {
     render(<DeclineNotice result={decline('out_of_scope')} />);
-    expect(screen.getByText(/Rewording will not help here/)).toBeInTheDocument();
+    expect(screen.getByText(/try a product owner or the docs/)).toBeInTheDocument();
+    expect(screen.queryByText(/Rewording will not help/)).not.toBeInTheDocument();
   });
 
   it('points a failed follow-up at asking fresh rather than at nothing existing', () => {

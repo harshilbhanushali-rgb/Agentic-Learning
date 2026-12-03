@@ -38,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import json
+import re
 import sys
 import time
 import uuid
@@ -118,12 +119,21 @@ KINDS = (SITUATION, FROM_CONVERSATION, CONVERSATION, TOPICS, FREQUENCY, CLARIFY,
 CONVERSATION_FALLBACK = ("Hi! Describe a client situation, or what a client said, and I'll "
                          "answer from how Naren handled it on his calls.")
 
+
+def conversation_fallback(people: list[str]) -> str:
+    """CONVERSATION_FALLBACK, naming whose calls are consulted when it is not Naren alone (B9)."""
+    if people == ["Naren"]:
+        return CONVERSATION_FALLBACK
+    return ("Hi! Describe a client situation, or what a client said, and I'll answer from how "
+            f"{_names(people)} handled it on their calls.")
+
 #: Echoed as `intake.intent` on every response from this path, so a stored response says
 #: which pipeline produced it.
 INTENT = "composed"
 
-def plan_schema() -> dict:
-    """The planner's JSON schema; `why_search` exists only while `SEARCH_FOR_THE_WHY` is on."""
+def plan_schema(loaded: list[str] | None = None) -> dict:
+    """The planner's JSON schema; `why_search` exists only while `SEARCH_FOR_THE_WHY` is on,
+    and `experts` only when more than one person is loaded (`named_in_question`)."""
     properties = {
         "kind": {"type": "string", "enum": list(KINDS)},
         "searches": {"type": "array", "items": {"type": "string"}, "maxItems": MAX_SEARCHES},
@@ -132,33 +142,86 @@ def plan_schema() -> dict:
     }
     if SEARCH_FOR_THE_WHY:
         properties["why_search"] = {"type": "string"}
+    if loaded and len(loaded) > 1:
+        properties["experts"] = {"type": "array", "items": {"type": "string",
+                                                            "enum": list(loaded)}}
     return {"name": "ask_naren_plan", "strict": True,
             "schema": {"type": "object", "additionalProperties": False,
                        "required": list(properties), "properties": properties}}
 
 
+#: Appended to a no-match decline for a question that NAMED whom to consult (B4).
+NAMED_ADVICE = "Ask again without naming them to search the calls you have ticked."
+
 # -- plan --------------------------------------------------------------------------------
 
-def build_plan_prompt(message: str, turns) -> str:
-    lines = [
-        'You plan the lookups for "Ask Naren", an internal Joveo tool. A CSM (customer '
-        "success manager) asks about client situations, and Ask Naren answers from Naren's "
-        "real recorded client calls -- Naren is Joveo's most experienced CSM. The calls are "
-        "mostly about getting clients live (onboarding, setup, tracking, integrations, "
-        "budgets, reporting), with some about running campaigns.",
-        "",
-    ]
+def loaded_people(pool) -> list[str]:
+    """Whose exchanges are in this Brain at all, whoever the CSM ticked. ["Naren"] on a Brain
+    that holds only him."""
+    keys = {experts.expert_of(p.get("scenario_key")) for p in getattr(pool, "pairs", ())}
+    return [experts.name_of(k) for k in experts.in_order(keys or {experts.NAREN})]
+
+
+def consulted_people(pool) -> list[str]:
+    """Whose calls this question can draw on: the people whose exchanges are in the pool,
+    narrowed to whom the CSM chose to consult. ["Naren"] on a Brain that holds only him."""
+    keys = {experts.expert_of(p.get("scenario_key")) for p in getattr(pool, "pairs", ())}
+    chosen = experts.consulted()
+    if chosen is not None:
+        keys &= set(chosen)
+    keys = keys or {experts.NAREN}
+    return [experts.name_of(k) for k in experts.in_order(keys)]
+
+
+def _plan_intro(people: list[str]) -> list[str]:
+    """What the planner is told it is searching. With only Naren, the exact text it always
+    had. With other experts (2026-12-02), whose calls they are and what they cover: their
+    calls are largely clients and partners evaluating Joveo's products, so a question about
+    how a product works is answerable there -- without this, the planner judged such a
+    question "not about client work" and declined it unsearched."""
+    if people == ["Naren"]:
+        return ['You plan the lookups for "Ask Naren", an internal Joveo tool. A CSM (customer '
+                "success manager) asks about client situations, and Ask Naren answers from "
+                "Naren's real recorded client calls -- Naren is Joveo's most experienced CSM. "
+                "The calls are mostly about getting clients live (onboarding, setup, tracking, "
+                "integrations, budgets, reporting), with some about running campaigns."]
+    others = [n for n in people if n != "Naren"]
+    line = ('You plan the lookups for "Ask Naren", an internal Joveo tool. A CSM (customer '
+            "success manager) asks about client situations, and Ask Naren answers from the "
+            f"real recorded client calls of {_names(people)}, senior people at Joveo.")
+    if "Naren" in people:
+        line += (" Naren, Joveo's most experienced CSM, is mostly getting clients live "
+                 "(onboarding, setup, tracking, integrations, budgets, reporting), with some "
+                 "running campaigns.")
+    line += (f" {_names(others)} {'is' if len(others) == 1 else 'are'} mostly with clients, "
+             "prospects and partners evaluating Joveo's products, including its AI products, "
+             "so how those products work, what they do, and how they are priced and sold are "
+             "on these calls too.")
+    return [line]
+
+
+def build_plan_prompt(message: str, turns, people: list[str] | None = None,
+                      loaded: list[str] | None = None) -> str:
+    """`people` is whom this question is answered from; `loaded` is everyone in the Brain.
+    With one person loaded (or `loaded` not given), no `experts` field: the prompt Naren's
+    Brain always had."""
+    people = people or ["Naren"]
+    naming = bool(loaded) and len(loaded) > 1
+    calls = "Naren's calls" if people == ["Naren"] else "these calls"
+    source = ("Naren's real client calls" if people == ["Naren"]
+              else f"the real client calls of {_names(people)}")
+    lines = [*_plan_intro(people), ""]
     if turns:
         lines += ["The conversation so far, oldest first:", "", threads.render(turns), ""]
     lines += [
         f"The CSM's message now: {message}",
         "",
         "Decide what kind of message this is (`kind`):",
-        '  "situation"    -- answering needs something from Naren\'s calls that this '
+        f'  "situation"    -- answering needs something from {calls} that this '
         "conversation does not already contain. Most messages are this.",
         '  "from_conversation" -- everything the answer needs is already in this '
         "conversation: what Ask Naren has said so far, and what that was based on, is "
-        "enough, and searching Naren's calls again would add nothing the answer needs. "
+        f"enough, and searching {calls} again would add nothing the answer needs. "
         "Decide by what the answer needs, not by how the message is worded. An earlier "
         "answer covers only what it was asked: a question none of them answered is a "
         "situation, even when the conversation has already touched its topic. Impossible "
@@ -166,7 +229,7 @@ def build_plan_prompt(message: str, turns) -> str:
         '  "conversation" -- the message is talk with Ask Naren itself rather than a request '
         "for anything Naren knows, so neither his calls nor this conversation's material is "
         "needed to reply. Write the reply in `reply`: one or two friendly sentences as Ask "
-        "Naren, which answers CSMs from Naren's real client calls. The reply gives no advice, "
+        f"Naren, which answers CSMs from {source}. The reply gives no advice, "
         "facts or claims about client work or about Naren -- if replying would need any, "
         "the kind is not this.",
         '  "topics"       -- asks what Ask Naren covers or knows about in general, with no '
@@ -178,8 +241,9 @@ def build_plan_prompt(message: str, turns) -> str:
         "",
         "For a situation, write `searches`: 1 to 4 short phrases (5 to 15 words each) "
         "describing what a client would be raising or discussing on a call, in plain "
-        "words. These are matched against what CLIENTS said on Naren's calls, so describe "
-        "the client's side, not the CSM's request -- never 'how would Naren reply to'.",
+        f"words. These are matched against what CLIENTS said on {calls}, so describe "
+        "the client's side, not the CSM's request -- never "
+        + ("'how would Naren reply to'." if people == ["Naren"] else "'how would they reply to'."),
         "  - A narrow question (one client remark, one thing to say) needs ONE search. If "
         "the CSM quotes the client, that quote is the search.",
         "  - A broad question ('tell me everything about X', 'playbook and what to keep in "
@@ -194,6 +258,9 @@ def build_plan_prompt(message: str, turns) -> str:
         "For from_conversation, still write the searches you would use if the earlier "
         "material turns out not to be available.",
         "",
+        *([f"`experts`: the people, among {_names(loaded)}, whose calls or approach the CSM "
+           "asks for in particular, as opposed to anyone else's. Empty when the message asks "
+           "for no one in particular.", ""] if naming else []),
         *(["For a situation, also write `why_search`. When the question is about getting a "
            "client results, it is one short search for Naren explaining the reason Joveo's "
            "approach produces that result -- how Joveo measures or optimizes towards it -- not "
@@ -202,7 +269,8 @@ def build_plan_prompt(message: str, turns) -> str:
         "Respond as JSON: `kind`, `searches` (empty unless kind is situation or "
         "from_conversation), `question` (empty unless kind is clarify), `reply` (empty "
         "unless kind is conversation)"
-        + (", `why_search` (empty unless kind is situation)." if SEARCH_FOR_THE_WHY else "."),
+        + (", `why_search` (empty unless kind is situation)" if SEARCH_FOR_THE_WHY else "")
+        + (", `experts`." if naming else "."),
     ]
     return "\n".join(lines)
 
@@ -229,9 +297,32 @@ def _usable_plan(payload: dict, message: str) -> dict:
     if kind == SITUATION and not searches:
         return fallback_plan(message)
     why = " ".join(str(payload.get("why_search") or "").split())[:MAX_SEARCH_CHARS]
+    named = payload.get("experts")
     return {"kind": kind, "searches": searches, "question": question,
             "reply": str(payload.get("reply") or "").strip(),
-            "why_search": why if SEARCH_FOR_THE_WHY and kind == SITUATION else ""}
+            "why_search": why if SEARCH_FOR_THE_WHY and kind == SITUATION else "",
+            "experts": [str(n) for n in named] if isinstance(named, list) else []}
+
+
+def named_in_question(the_plan: dict, pool, message: str = "") -> frozenset[str] | None:
+    """The expert keys the CSM's question asks for by name (B4, 2026-12-03), or None to
+    leave the ticks as they are.
+
+    APPLIED LIKE THE PICKER, AND OVER IT for this one question: "how would Paul handle X"
+    asked with only Naren ticked is a request for Paul, so it is answered from Paul's calls.
+    Only people loaded in this Brain count. NAREN'S NAME ALONE NARROWS NOTHING: the tool is
+    called Ask Naren, and "how would Naren reply" is how CSMs address it, not a request to
+    leave Prateek and Paul out.
+
+    A NAME COUNTS ONLY IF IT IS IN THIS MESSAGE (bug hunt, 2026-12-03): the planner's field
+    is a model's reading, and an earlier turn that named Paul, or a guess, must not override
+    the ticks on a message that names no one."""
+    loaded = {experts.expert_of(p.get("scenario_key")) for p in getattr(pool, "pairs", ())}
+    said = set(re.findall(r"[a-z]+", message.lower()))
+    keys = {str(n).strip().lower() for n in the_plan.get("experts") or ()} & loaded & said
+    if not keys or keys == {experts.NAREN}:
+        return None
+    return frozenset(keys)
 
 
 def with_message(searches: list[str], message: str) -> list[str]:
@@ -249,20 +340,22 @@ def with_message(searches: list[str], message: str) -> list[str]:
     return [*searches, text]
 
 
-async def plan(message: str, turns, gateway) -> dict:
+async def plan(message: str, turns, gateway, people: list[str] | None = None,
+               loaded: list[str] | None = None) -> dict:
     """The plan for this message. Never raises: a failed plan is the message searched as is."""
     started = time.perf_counter()
     try:
         payload, meta = await gateway.chat_json(
-            build_plan_prompt(message, turns), model=answering.CHAT_MODEL,
+            build_plan_prompt(message, turns, people, loaded), model=answering.CHAT_MODEL,
             reasoning_effort=PLAN_REASONING_EFFORT, temperature=answering.TEMPERATURE,
-            max_tokens=PLAN_MAX_TOKENS, no_cache=True, schema=plan_schema())
+            max_tokens=PLAN_MAX_TOKENS, no_cache=True, schema=plan_schema(loaded))
     except Exception as e:                  # noqa: BLE001 -- see the docstring
         _trace("plan", seconds=time.perf_counter() - started, failed=type(e).__name__)
         return fallback_plan(message)
     the_plan = _usable_plan(payload if isinstance(payload, dict) else {}, message)
     _trace("plan", seconds=time.perf_counter() - started, kind=the_plan["kind"],
-           searches=len(the_plan["searches"]), **_usage(meta))
+           searches=len(the_plan["searches"]), named=the_plan.get("experts") or [],
+           **_usage(meta))
     return the_plan
 
 
@@ -475,10 +568,11 @@ def build_write_prompt(message: str, turns, searches: list[str], pairs: list[dic
         ('  "quote": a verbatim substring copied from ONE "... replied" or "... said" '
          if others else
          '  "quote": a verbatim substring copied from ONE "Naren replied" or "Naren said" ')
-        + "line above, one or two sentences long: the part the answer most rests on, copied "
-        "exactly -- " + ("never from a move's own description, a 'when it comes up', or a "
-                         "watch-out line" if WRITER_STATES_THE_WHY else
-                         "never from a move, a 'when it comes up', or a watch-out line")
+        + "line above, one or two sentences long: the line that backs the answer's central "
+        "claim, never an aside, copied exactly -- "
+        + ("never from a move's own description, a 'when it comes up', or a "
+           "watch-out line" if WRITER_STATES_THE_WHY else
+           "never from a move, a 'when it comes up', or a watch-out line")
         + (", which are summaries rather than anyone's own words (empty string if declined),"
            if others else
            ", which are summaries rather than his words (empty string if declined),"),
@@ -570,7 +664,8 @@ def _seconds_left(time_left) -> float | None:
 
 async def write(message: str, turns, searches: list[str], matches: list[Match],
                 playbooks: list[tuple[str, dict]], gateway, *, label_for, time_left=None,
-                carried_pairs: list[dict] = (), reworking: bool = False) -> dict:
+                carried_pairs: list[dict] = (), reworking: bool = False,
+                people: list[str] | None = None) -> dict:
     """Write and gate one answer.
 
     `matches` is what the searches found. On a rework (`FROM_CONVERSATION`) the writer also
@@ -587,7 +682,7 @@ async def write(message: str, turns, searches: list[str], matches: list[Match],
     sources, scenario_of = grounding_sources(pairs, playbooks)
 
     def declined(reason: str) -> dict:
-        return answering._decline(reason, matches[0], 1, label_for)
+        return answering._decline(reason, matches[0], 1, label_for, people)
 
     for attempt in range(answering.MAX_ATTEMPTS):
         left = _seconds_left(time_left)
@@ -662,7 +757,10 @@ def carried_material(turns, pool: RetrievalPool, playbook_for=None
     """What the last answer rested on: its exchange, if it cited one still in the pool, and
     the whole playbook of its situation. Both empty when the thread has nothing to rework."""
     last = threads.last_answer(turns)
-    if last is None:
+    if last is None or not experts.admits(last.scenario_key):
+        # Someone the CSM no longer consults (unticked since, or outside a named override):
+        # nothing is carried, and the rework searches whom they do consult (bug hunt,
+        # 2026-12-03).
         return [], []
     pair = (pool.by_pair_id(last.pair_id, call_filename=last.call_filename)
             if last.pair_id is not None else None)
@@ -704,7 +802,34 @@ async def respond(message: str, turns, pool: RetrievalPool, gateway, *, embed_qu
 
 async def _respond(message: str, turns, pool: RetrievalPool, gateway, *, embed_query,
                    label_for, playbook_for, scenarios_for, time_left) -> dict:
-    the_plan = await plan(message, turns, gateway)
+    the_plan = await plan(message, turns, gateway, consulted_people(pool), loaded_people(pool))
+    named = named_in_question(the_plan, pool, message)
+    if named is None:
+        return await _after_plan(message, turns, pool, gateway, the_plan,
+                                 embed_query=embed_query, label_for=label_for,
+                                 playbook_for=playbook_for, scenarios_for=scenarios_for,
+                                 time_left=time_left)
+    with experts.consulting(named):
+        try:
+            result = await _after_plan(message, turns, pool, gateway, the_plan,
+                                       embed_query=embed_query, label_for=label_for,
+                                       playbook_for=playbook_for, scenarios_for=scenarios_for,
+                                       time_left=time_left)
+            if result.get("reason") == answering.NO_CLOSE_MATCH:
+                # The writer found nothing in the named people's calls. Naming them overrode
+                # the ticks, so say so -- otherwise the CSM is left at a dead end.
+                result = {**result, "message": result["message"] + " " + NAMED_ADVICE}
+            return result
+        except experts.NothingConsulted:
+            # Answered HERE, while the named people are still the consult choice: the
+            # route's own handler runs after it is undone and would name the ticks instead.
+            return _echo(experts.nothing_consulted_decline(named=True), message, the_plan)
+
+
+async def _after_plan(message: str, turns, pool: RetrievalPool, gateway, the_plan: dict, *,
+                      embed_query, label_for, playbook_for, scenarios_for, time_left) -> dict:
+    """Everything after the plan, under whichever consult choice applies to this question."""
+    people = consulted_people(pool)
     kind = the_plan["kind"]
 
     if kind in (TOPICS, FREQUENCY) and scenarios_for is not None:
@@ -719,12 +844,20 @@ async def _respond(message: str, turns, pool: RetrievalPool, gateway, *, embed_q
         # grounded -- and flagged so the page shows it as a reply rather than as a question
         # Ask Naren needs answered.
         return _echo({"outcome": answering.CLARIFY,
-                      "question": the_plan["reply"] or CONVERSATION_FALLBACK,
+                      "question": the_plan["reply"] or conversation_fallback(people),
                       "conversational": True}, message, the_plan, searched=False)
-    if kind == OUT_OF_SCOPE:
-        return _echo(answering.decline_without_search(answering.OUT_OF_SCOPE), message,
+    if kind == OUT_OF_SCOPE and people == ["Naren"]:
+        return _echo(answering.out_of_scope_decline(loaded_people(pool), people), message,
                      the_plan)
-    if kind == FROM_CONVERSATION:
+    if kind == OUT_OF_SCOPE:
+        # SEARCHED BEFORE DECLINING when anyone but Naren is consulted (2026-12-03). Their
+        # calls are largely about Joveo's products, so "not about client work" is the call a
+        # planner most often gets wrong there, and a wrong decline is a dead end while a
+        # search that finds nothing is still a decline -- the writer's. Costs one search and
+        # one writer call on a message that really is off-topic. The plan's kind stays
+        # `out_of_scope` in the echo, so a log says the planner judged it so.
+        the_plan = {**fallback_plan(message), "kind": OUT_OF_SCOPE}
+    elif kind == FROM_CONVERSATION:
         carried_pairs, carried_playbooks = carried_material(turns, pool, playbook_for)
         if carried_pairs or carried_playbooks:
             # Searched on the planner's backup searches (the message if it wrote none), but
@@ -740,7 +873,8 @@ async def _respond(message: str, turns, pool: RetrievalPool, gateway, *, embed_q
                                              if k not in shown]
             written = await write(message, turns, the_plan["searches"], matches, playbooks,
                                   gateway, label_for=label_for, time_left=time_left,
-                                  carried_pairs=carried_pairs, reworking=True)
+                                  carried_pairs=carried_pairs, reworking=True,
+                                  people=people)
             return _echo(written, message, the_plan, carried=True)
         # Nothing to rework -- no earlier answer, or one that rested on nothing still
         # available. Search instead, on the planner's backup searches if it wrote any.
@@ -760,5 +894,5 @@ async def _respond(message: str, turns, pool: RetrievalPool, gateway, *, embed_q
     matches, playbooks = await gather(the_plan["searches"], pool,
                                       embed_query=embed_query, playbook_for=playbook_for)
     written = await write(message, turns, the_plan["searches"], matches, playbooks,
-                          gateway, label_for=label_for, time_left=time_left)
+                          gateway, label_for=label_for, time_left=time_left, people=people)
     return _echo(written, message, the_plan)

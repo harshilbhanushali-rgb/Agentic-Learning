@@ -65,6 +65,195 @@ low: the site's stored one-line replies for rendered plays ("Showed the order Na
 in", `frontend/src/lib/thread.ts` RENDERED_REPLIES) still say Naren for an expert's play; the
 static help/decline copy on the site still says "Naren's calls".
 
+## HANDOFF (2026-12-03) -- read this first in a new chat
+
+**Production is live with Prateek and Paul** (coder-pets-tray #62, #63, #64, #65 merged):
+`GET https://ask-naren-be.prod.joveo.com/verify` = 11,124 answerable exchanges (Naren 7,182 +
+experts), `/admin/setup` = 404 (off again). Nten shows the "Answer from" chips (Naren / Prateek /
+Paul, any combination), every answer names whose calls it rests on, and product/AI questions
+reach Prateek (the planner fix, 2838a42). Upstream: `feat/expert-brains` (PR
+harshilbhanushali-rgb/Agentic-Learning#65 into work/ask-naren, open), worktree
+`../CS-platform-experts`.
+
+**THE NEXT TASK: the quote box picks weak quotes.** On "tell me about the llm architecture and
+context training…" production answered well from ~12 of Prateek's exchanges + his playbook, but
+the quote shown ("What Prateek said on the call") was an aside -- "I'm not the best person, but
+we do use pipe cut [Pipecat], but that is more for the interviewer product" -- while "our
+primary, I would say, 80% is Gemini" was in the same material. The grounding gate proves a
+quote is REAL (verbatim), never that it is the line the answer most rests on. Known failure
+mode: `ask-naren/docs/findings/answer-failure-modes.md`. Operator chose option 1: tighten the
+writer's quote rule as a PRINCIPLE (the quote must back the answer's central claim, never an
+aside) in `Brain/ask_naren/composing.py` `build_write_prompt` (the `"quote"` key). Rules that
+bind the change:
+- Prompts state principles, never enumerated cases (memory: prompts-state-principles-not-cases).
+- One job per LLM call: if a check is needed later, it is a SEPARATE call (option 3), not more
+  context in the writer.
+- Keep a Naren-only prompt's other text unchanged except this rule; re-measure.
+- MEASURE before shipping: quote relevance, blind, before vs after, on Naren's golden set (2 runs
+  each) and the 14 expert questions (`ask-naren/golden/experts-2026-12-02.json`), plus the golden
+  pass/partial/fail score must not drop (release bar 16; current 21/22).
+
+**How to test (all local, staging, personal key):**
+1. `cd Brain && PYTHONPATH=$PWD ../../CS-platform/.venv/bin/python ops/serve_staging_local.py`
+   (background; ready at "Application startup complete"; pool 11,124).
+2. `python ask-naren/audit/live_conversation/converse.py <set.json> <runs-dir>/<name>.json`
+   -- runs go under the main checkout's `ask-naren/golden/recordings/runs/` (git-ignored: client
+   names; the repo is PUBLIC).
+3. `ask-naren/golden/mask_names.py` the runs, `build_blind_packet.py` (golden) or
+   `build_xset_packet.py` (pairwise), `mask_names.py --packet`, ONE blind reader subagent on
+   Sonnet, then `score_blind_packet.py`. For quote relevance, ask the reader a separate
+   per-answer question: does the quote support the answer's main claim (yes / partly / no)?
+4. Ship: commit upstream, `ops/sync_to_deploy.py --deploy <a coder-pets-tray worktree on a
+   fix/<name> branch from origin/release> --apply`, run ask-naren pytest + web app vitest/tsc
+   there, push, PR into `release`; the operator merges. A merge that touches `ask-naren/` redeploys
+   the backend (a README-only PR is how the operator restarts it); confirm with /verify.
+
+**Still open, lower priority:** the single-client-moves question (Paul 53%, Prateek 30%, Naren 9%;
+no harm seen in tests); site copy that still says "Naren's calls" (help card, decline notices,
+RENDERED_REPLIES in frontend/src/lib/thread.ts); experts' call labels show raw filenames
+(`SIDECAR_DIRS` in ops/serve_ask_naren.py lacks recordings_experts); follow-ups keep the earlier
+answer's source when the ticks change; Paul has few exchanges (rarely cited); the noise-topic
+(sink) fix (Deferred section below); Naren's ~75-80 calls since Aug 2026. Merged worktrees
+`../coder-pets-tray-{experts,setup-off,restart,chips}` can be removed.
+
+## Expert-gaps fixes (2026-12-03) -- one PR, one commit per group
+
+The audit of 2026-12-03 found places where code still assumed a Naren-only Brain (B1-B9), plus
+the weak-quote problem (A). The operator asked for all of them in ONE PR with several commits.
+A (the quote rule in `build_write_prompt`) is done and measured by a separate session in the
+same worktree; everything else is here. Measurement and bug-hunt results are appended below
+once run.
+
+### Group 1 -- B1, B2, B3, B5
+
+- **B1, the out-of-scope decline.** `answering.out_of_scope_decline(loaded, consulted)`
+  replaces the fixed text whenever anyone besides Naren is loaded:
+  - a Brain with only Naren: the old text, unchanged;
+  - someone loaded but not ticked: says who, and to tick them;
+  - everyone ticked: asks for the client situation and claims nothing about products.
+  In `composing._respond`, when the planner says `out_of_scope` but someone other than Naren
+  is ticked, the message is SEARCHED anyway and the writer declines if nothing fits (cost:
+  one search and one writer call on a truly off-topic message). The echo keeps
+  `plan_kind: out_of_scope`. Because the stored decline no longer says "cannot answer product
+  questions ... rewording will not help", later turns in the thread are no longer told that.
+  The page's out-of-scope hint (`DeclineNotice.tsx`) dropped "rewording will not help" too.
+- **B2, "what comes up most?" with several people ticked.** `rendering.frequency` ranks each
+  person's topics on their own (share of their own calls) and the lists take turns, Naren
+  first; someone with fewer topics leaves their slots to the others. Naren alone and one
+  expert alone rank as before. The page shows "N of Paul's calls" when the list mixes people.
+- **B3, the picker follows who is loaded.**
+  - Service: `GET /experts` -> `{experts: [{key, name, exchanges}]}` from the loaded pool
+    (`experts.roster`), no slot, no database; `/verify` adds `answerable_pairs_by_expert`.
+  - Site: `ask-naren/page.tsx` asks for it server-side (`src/server/experts.ts`, same host
+    gate as the proxy, 2s timeout, success cached 5 min). Chips only for loaded experts; no
+    picker when one person is loaded; a remembered choice of someone not loaded is dropped.
+    If the service cannot say, the chips are the full set, as before.
+- **B5, the legacy intake (only live with `COMPOSE` off).** `intake.build_prompt(...,
+  people=)`: with anyone besides Naren consulted it opens with the planner's intro and narrows
+  `out_of_scope` to "not about client work or Joveo's products at all". Naren alone: the prompt
+  is byte-identical to before (checked against HEAD for empty and non-empty threads, with and
+  without `rewrite`). Its decline uses B1's message.
+- Tests: `Brain/tests/test_ask_naren_expert_gaps.py`, `frontend/src/server/experts.test.ts`,
+  additions in `consult.test.ts`, `AskNaren.test.tsx`, `RenderedAnswer.test.tsx`.
+- Staging checks: `ask-naren/golden/experts-gaps-2026-12-03.json` (group 2, B8), run with
+  `converse.py`, which now takes `experts` per conversation or per message, and the URL from
+  `ASK_NAREN_URL`.
+
+### Group 2 -- B4, B8
+
+- **B4, naming a person narrows to them.** When more than one person is loaded, the planner's
+  JSON gains `experts`: the people the CSM asks for in particular (`composing.plan_schema`,
+  `build_plan_prompt(..., loaded=)`). `composing.named_in_question` turns that into a consult
+  choice for this question only, applied like the picker and OVER it ("how would Paul handle
+  X" with only Naren ticked is answered from Paul). Naren's name alone narrows nothing -- the
+  tool is called Ask Naren and "how would Naren reply" is how CSMs address it. Only loaded
+  people count. "What does Prateek cover?" lists only his topics. If nothing of a named
+  person's is close, the decline says to ask without naming them (`experts.
+  nothing_consulted_decline(named=True)`). With one person loaded, the planner's prompt and
+  schema are byte-identical to before (checked against HEAD). With several, every planner
+  prompt changes (the field and one line) -- covered by the golden re-measure.
+- **B8, the eval.** `ask-naren/golden/experts-gaps-2026-12-03.json`: the incident question
+  asked bare, bare product questions, runs with only Naren ticked, naming a person, "what
+  comes up most" with everyone; each case states what to `expect`. Documented in
+  `ask-naren/golden/README.md`.
+
+### Group 3 -- B6, B7, B9
+
+- **B6, starters.** `CoverageStarters` topics carry `who`; a topic shows only when someone
+  whose calls cover it is ticked. New "AI products" topic (Prateek, Paul) from their
+  best-supported topics: interview scheduling and calendars (97 + 12 calls), AI chatbot
+  pre-screening (64), pricing (44 + 12).
+- **B7, call labels.** `ops/serve_ask_naren.py` reads sidecars from `recordings_experts/<x>/`
+  too (`EXPERT_SIDECAR_ROOT`), so experts' UUID calls name their account and
+  `where_else_seen` covers them. `citations.resolve_label(..., account_first=True)` -- set only
+  for calls that are an expert's and not Naren's -- puts the sidecar's account before a dated
+  call whose filename names none ("Avature · Patrick York And Craig Fisher · 12 February
+  2025"). Measured locally: 349 of Prateek's 550 call labels gain an account; 0 of Naren's
+  1,697 calls change label or account. PRODUCTION NEEDS the sidecars copied into the deploy
+  repo (`ask-naren/recordings_experts/<x>/*.speakers.json`) and the same change in its own
+  `serve_ask_naren.py`, which the sync does not write.
+- **B9, wording.**
+  - Service: a writer decline names whose calls were searched ("No close match in Naren,
+    Paul and Prateek's calls"); Naren alone keeps his text (`answering._decline_message(...,
+    people)`). The conversation fallback names them too (`composing.conversation_fallback`).
+  - Site: sidebar subtitle and page description "Answers from real client calls"; help card
+    neutral; empty-page line names Prateek's/Paul's ground when they are loaded (Naren-only
+    text unchanged); follow-up hint "search the calls again"; the stored replies for
+    sequence/phrasing/improve no longer say Naren (mirrored in `converse.py`).
+  - Not changed: the legacy (non-COMPOSE) path's declines and the product name "Ask Naren".
+
+### Measured on staging (2026-12-03, personal key, :8788, all of B plus A's quote rule loaded)
+
+Runs are in the main checkout's git-ignored `ask-naren/golden/recordings/runs/`
+(`gaps-2026-12-03.*`, `gaps-golden-run{1,2}.*`, `gaps-ab/`).
+
+- `GET /experts`: Naren 7,182, Paul 403, Prateek 3,539 (sum 11,124 = the pool). `/verify`: all
+  checks pass, `answerable_pairs_by_expert` the same three numbers.
+- The 14 checks in `experts-gaps-2026-12-03.json`, all as expected:
+  - G01 (the incident, bare): answered from Prateek; the quote is his "we don't train anything"
+    line, the answer's central claim.
+  - G02: Naren only -> decline naming Paul and Prateek to tick; the SAME thread with everyone
+    -> answered from Prateek (the stored decline no longer poisons the re-ask).
+  - G03, G04, G06: answered from Prateek. G07 (off-topic, everyone): planner said out_of_scope,
+    searched, writer declined, "No close match in Naren, Paul and Prateek's calls".
+    G08 (off-topic, Naren only): no search, decline names whom to tick.
+  - G09: what comes up most, everyone: Naren, Paul, Prateek in turn x4. G10 (Naren only): 12
+    of Naren's. G11: "How would Paul..." -> Paul. G12: naming Prateek with only Naren ticked
+    -> Prateek. G13: "What does Prateek cover?" -> his topics only. G14: naming Naren ->
+    answered, not narrowed.
+  - Seen, not caused here: G05 (a credit-pricing question, Naren only) was answered from
+    Naren's calls about job-board PUBLISHER credits, presented as "our pricing" -- the known
+    right-topic-different-question failure (`ask-naren/docs/findings/answer-failure-modes.md`).
+- Golden set, 2 runs, blind Sonnet reader, names masked:
+  - Read 1 (baseline + B runs): calibration passed (2 off, the usual 01/05); B 19/22 and
+    19/22, 0 fails. Below the 21 recorded on 2026-12-02 -- but the other session's read the
+    same day graded HEAD's runs 19/22 too, so that reader was stricter, not the code worse.
+  - Read 2, ONE packet with HEAD's two runs (the quote session's before-runs) and B's two:
+    calibration passed (2 off); B 17 + 19 = 36, HEAD 19 + 18 = 37, 0 fails anywhere. B's
+    two lower grades (06, 11 in run 1) passed in its other run and in both HEAD runs:
+    run-to-run variance. Release bar (16) met by every run.
+
+### Bug hunt (2026-12-03, one subagent, read-only) and what was done
+
+No crash, contextvar leak or ordering fault; the page's `available`/`consult` state has no
+effect loop or hydration mismatch; an old or down service gives the full chips. Findings:
+1. The deploy repo's own `serve_ask_naren.py` uses `experts.roster`, `serve(experts=)` and
+   `resolve_label(account_first=)`: it must ship WITH the synced `ask_naren/` (it does, one PR).
+   The expert-folder filter (`isalpha`/`islower`: skip `prateek_pull`-style working folders)
+   is now committed upstream too.
+2. FIXED. A no-match from the WRITER for a named person said nothing about the naming override;
+   `composing.NAMED_ADVICE` is now appended to any no-match decline under a named override.
+3. FIXED. A planner-named person now counts only if the name is in THIS message
+   (`named_in_question(..., message)`), so a model guess or an earlier turn cannot override
+   the ticks.
+4. ACCEPTED, deliberate: the site copy (help card, sidebar, decline hints) changed for every
+   deployment, Naren-only included, and the stored replies for sequence/phrasing/improve
+   changed text (only pre-COMPOSE threads hold those turns).
+5. ACCEPTED, low: while the service host hangs (rather than refusing), a page load can wait
+   up to the 5s `/health` probe once per 30s before falling back to the full chips.
+- Older, made easier to hit by B4, FIXED: `carried_material` ignored the consult choice; a
+  rework now carries nothing from someone not consulted and searches instead.
+
 ## Decisions taken (2026-12-01/02)
 
 - **Additive only.** Naren's rows are never changed or deleted; every added row is tagged with its

@@ -1,4 +1,5 @@
-"""The endpoints: `/ask`, `/health` (and its `/healthz` alias), `/ready` and `/verify`.
+"""The endpoints: `/ask`, `/health` (and its `/healthz` alias), `/ready`, `/verify` and
+`/experts`.
 
 Thin on purpose. What `/ask` does beyond parsing -- the slot, the deadline, noticing a
 caller who left -- is `answer_flow`, and every way it can say no is `refusals`.
@@ -69,6 +70,22 @@ async def verify(verifier: VerifierDep) -> JSONResponse:
         return JSONResponse({"status": "not_configured"}, status_code=404)
     ok, report = await verifier()
     return JSONResponse(report, status_code=200 if ok else 503)
+
+
+@router.get("/experts", summary="Whose calls this process answers from",
+            response_model=None,
+            responses={200: {"description": "`{experts: [{key, name, exchanges}]}`, Naren "
+                                            "first."},
+                       404: {"description": "`not_configured`: built without a roster."}})
+async def experts_loaded(request: Request) -> JSONResponse:
+    """WHO IS IN THIS BRAIN (B3, 2026-12-03): each expert whose exchanges were loaded, and
+    how many. The site builds its "Answer from" chips from this, so a deployment whose Brain
+    holds only Naren shows no picker instead of chips for people it cannot search. Read
+    from memory at startup: no slot, no database, no model."""
+    roster = request.app.state.experts
+    if roster is None:
+        return JSONResponse({"status": "not_configured"}, status_code=404)
+    return JSONResponse({"experts": roster})
 
 
 _NOT_FOUND = {"detail": "Not Found"}

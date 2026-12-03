@@ -33,8 +33,8 @@ export function HelpCard({ onClose }: { onClose?: () => void }) {
     >
       <div className="flex items-start justify-between gap-4">
         <p className="text-[13px] leading-relaxed text-ink-2">
-          N10 finds the closest moment in Naren&rsquo;s recorded calls and answers from what
-          he actually said, with the quote and the call. If nothing is close, it says so.
+          N10 finds the closest moments in the recorded calls you answer from and answers from
+          what was actually said, with the quote and the call. If nothing is close, it says so.
         </p>
         {onClose && (
           <button

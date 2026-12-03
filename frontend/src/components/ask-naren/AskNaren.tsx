@@ -4,14 +4,14 @@ import type { AskNarenDecline, AskNarenResponse } from '@/types';
 import type { ReactNode } from 'react';
 import type { ThreadSummaryJson } from '@/lib/thread';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { N10Mark, PRODUCT_NAME } from '@/components/ask-naren/N10Mark';
 import { SIDEBAR_SLOT_ID } from '@/components/sidebarSlot';
 import { SituationForm } from '@/components/ask-naren/SituationForm';
 import { ConsultPicker } from '@/components/ask-naren/ConsultPicker';
-import { CONSULTABLE, type ExpertKey, consultPayload, loadConsult, saveConsult } from '@/lib/consult';
+import { CONSULTABLE, type ExpertKey, availableFrom, consultPayload, loadConsult, saveConsult, searchedCalls } from '@/lib/consult';
 import { TurnActions } from '@/components/ask-naren/TurnActions';
 import { plainAnswer } from '@/components/ask-naren/plainAnswer';
 import { DeclineNotice } from '@/components/ask-naren/DeclineNotice';
@@ -77,18 +77,30 @@ interface Conversation {
 
 const EMPTY: Conversation = { threadId: null, turns: [], detached: false };
 
+/** "Prateek’s and Paul’s": everyone loaded besides Naren, for the empty page's line. */
+function otherNames(available: readonly ExpertKey[]): string {
+  const names = CONSULTABLE.filter(e => e.key !== 'naren' && available.includes(e.key)).map(e => `${e.name}’s`);
+  return names.length <= 1 ? (names[0] ?? 'the others’') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
 export function AskNaren({
   user,
   initialThreads,
+  loadedExperts = null,
 }: {
   user: { id: number; name: string };
   initialThreads: ThreadSummaryJson[];
+  /** Expert keys the service reports as loaded (`GET /experts`); null when it could not say. */
+  loadedExperts?: string[] | null;
 }) {
   const [draft, setDraft] = useState('');
+  // Who can be consulted: only who is loaded (B3). One person loaded means no picker at all.
+  const available = useMemo(() => availableFrom(loadedExperts), [loadedExperts]);
+  const picking = available.length > 1;
   // Whom to consult. Everyone until the remembered choice is read, after mount: reading
   // storage during render would differ between server and browser.
-  const [consult, setConsult] = useState<ExpertKey[]>(() => CONSULTABLE.map(e => e.key));
-  useEffect(() => { setConsult(loadConsult()); }, []);
+  const [consult, setConsult] = useState<ExpertKey[]>(() => available);
+  useEffect(() => { setConsult(loadConsult(available)); }, [available]);
   const chooseConsult = (next: ExpertKey[]) => { setConsult(next); saveConsult(next); };
   const [threads, setThreads] = useState(initialThreads);
   const [railStale, setRailStale] = useState(false);
@@ -224,7 +236,7 @@ export function AskNaren({
     setFlash(null);
     setNote(null);
 
-    const r = await api.ask(asked, from.threadId, consultPayload(consult));
+    const r = await api.ask(asked, from.threadId, consultPayload(consult, available));
     if (r.kind === 'signed_out') {
       signInAgain(from.threadId, asked);
       return;
@@ -372,16 +384,32 @@ export function AskNaren({
               </p>
             )}
             <div className="flex w-full flex-col gap-2">
-              <ConsultPicker value={consult} onChange={chooseConsult} disabled={asking !== null} />
+              {picking && (
+                <ConsultPicker value={consult} available={available} onChange={chooseConsult} disabled={asking !== null} />
+              )}
               <SituationForm large value={draft} onChange={setDraft} onSubmit={ask} busy={asking !== null} />
             </div>
             {(help || flash) && <div className="flex w-full flex-col gap-4">{notices}</div>}
-            {!help && <CoverageStarters onPick={setDraft} />}
+            {!help && <CoverageStarters onPick={setDraft} consult={consult} />}
             <p className="max-w-[620px] text-center text-[13px] leading-relaxed text-ink-2">
-              {PRODUCT_NAME} answers from Naren&rsquo;s real client calls. Strongest on getting
-              clients contracted, integrated and live; thinner on rescuing a campaign that&rsquo;s
-              already running. When his calls don&rsquo;t cover something, it says so instead of
-              guessing.
+              {picking && available.includes('naren') ? (
+                // B9 (2026-12-03): with Prateek and Paul loaded, "Naren's calls" is not the
+                // whole of what it answers from.
+                <>
+                  {PRODUCT_NAME} answers from real client calls. Naren&rsquo;s are strongest on
+                  getting clients contracted, integrated and live, thinner on rescuing a campaign
+                  that&rsquo;s already running; {otherNames(available)} cover Joveo&rsquo;s
+                  products, including AI. When the calls don&rsquo;t cover something, it says so
+                  instead of guessing.
+                </>
+              ) : (
+                <>
+                  {PRODUCT_NAME} answers from Naren&rsquo;s real client calls. Strongest on getting
+                  clients contracted, integrated and live; thinner on rescuing a campaign that&rsquo;s
+                  already running. When his calls don&rsquo;t cover something, it says so instead of
+                  guessing.
+                </>
+              )}
             </p>
           </div>
         ) : (
@@ -423,7 +451,7 @@ export function AskNaren({
                       <Reply>
                         <p className="flex items-center gap-3 pt-0.5 text-[15px] text-ink-2">
                           <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-primary" aria-hidden="true" />
-                          Searching Naren&rsquo;s calls for the closest exchange&hellip;
+                          Searching {searchedCalls(consult, available)} calls for the closest exchange&hellip;
                         </p>
                       </Reply>
                     </div>
@@ -469,7 +497,9 @@ export function AskNaren({
                   {note}
                 </p>
               )}
-              <ConsultPicker value={consult} onChange={chooseConsult} disabled={asking !== null} />
+              {picking && (
+                <ConsultPicker value={consult} available={available} onChange={chooseConsult} disabled={asking !== null} compact />
+              )}
               <SituationForm value={draft} onChange={setDraft} onSubmit={ask} busy={asking !== null} />
             </div>
           </>

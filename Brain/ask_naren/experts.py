@@ -38,6 +38,31 @@ def is_naren(scenario_key: str | None) -> bool:
     return expert_of(scenario_key) == NAREN
 
 
+def join_names(names) -> str:
+    """"Naren", "Naren and Paul", "Naren, Prateek and Paul"."""
+    names = list(names)
+    if not names:
+        return ""
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def in_order(keys) -> list[str]:
+    """Expert keys Naren first, then alphabetically -- the one order every list uses."""
+    return sorted(set(keys), key=lambda k: (k != NAREN, k))
+
+
+def roster(pairs) -> list[dict]:
+    """Who is in this Brain and how many answerable exchanges each has, Naren first --
+    what GET /experts reports and the site builds its "Answer from" chips from (B3,
+    2026-12-03). Read off the loaded pool, so it can never name someone whose calls this
+    process cannot search."""
+    counts: dict[str, int] = {}
+    for pair in pairs:
+        key = expert_of(pair.get("scenario_key"))
+        counts[key] = counts.get(key, 0) + 1
+    return [{"key": k, "name": name_of(k), "exchanges": counts[k]} for k in in_order(counts)]
+
+
 # -- whom the CSM chose to consult, for the question being answered (2026-12-02) ----------------
 #
 # The site lets a CSM tick any combination of experts. The choice rides with the request the
@@ -84,11 +109,13 @@ class NothingConsulted(Exception):
     and answered by api/answer_flow (bug hunt, 2026-12-02)."""
 
 
-def nothing_consulted_decline() -> dict:
-    chosen = sorted(consulted() or ())
-    names = [name_of(k) for k in chosen]
-    who = (names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]) \
-        if names else "the people you chose"
+def nothing_consulted_decline(named: bool = False) -> dict:
+    """`named`: the people were named in the question (B4) rather than ticked, so ticking
+    more would not help -- asking without naming them would."""
+    names = [name_of(k) for k in in_order(consulted() or ())]
+    who = join_names(names) if names else "the people you chose"
+    from ask_naren.composing import NAMED_ADVICE
+    advice = NAMED_ADVICE if named else "Tick more people to search their calls too."
     return {"outcome": "declined", "reason": "no_close_match",
             "message": (f"Nothing in {who}'s calls is close enough to this situation to answer "
-                        f"from. Tick more people to search their calls too.")}
+                        f"from. {advice}")}

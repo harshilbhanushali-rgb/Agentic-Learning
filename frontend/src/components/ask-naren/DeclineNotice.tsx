@@ -17,8 +17,8 @@ import type { AskNarenDecline, AskNarenDeclineReason } from '@/types';
  * work:
  *
  *   - a fault: the question was fine, the tool is down, rewording is pointless;
- *   - out of scope: rewording is pointless for a different reason -- the answer is not in
- *     Naren's calls to find, however it is phrased;
+ *   - out of scope: the answer is not in the calls searched; the service's message says
+ *     whom to tick when someone who might know was left out;
  *   - a genuine no-match: rewording IS the useful next move;
  *   - BUSY (issue #32): nothing is wrong with either the question or the tool, and the
  *     useful next move is simply to ask the same thing again in a moment. It is the one
@@ -53,15 +53,18 @@ const COPY: Record<AskNarenDeclineReason, { heading: string; hint: string }> = {
     hint: 'Try describing the situation in the client’s own words, or the specific question you need to answer.',
   },
   out_of_scope: {
-    heading: 'Outside what Naren’s calls cover',
-    hint: 'Rewording will not help here. Try a product owner or the docs for this one — N10 only knows what Naren said on calls.',
+    // NOT "rewording will not help" (2026-12-03). Once Prateek's and Paul's calls are in, a
+    // product question is often answerable -- by ticking them, which the service's message
+    // says when they were left out. This hint covers only what the message cannot.
+    heading: 'Outside what these calls cover',
+    hint: 'N10 only knows what was said on real calls. For a product fact nobody has said on a call, try a product owner or the docs.',
   },
   follow_up_ungrounded: {
     heading: 'Not in that call',
     // The one decline whose useful next move is to ASK AGAIN, differently. A follow-up runs
     // no search at all — it is answered from the call the previous answer came from — so
     // this says Naren did not cover it THERE, not that nothing close exists anywhere.
-    hint: 'Ask it as a fresh question, in the client’s own words, and N10 will search his calls for a closer moment.',
+    hint: 'Ask it as a fresh question, in the client’s own words, and N10 will search the calls again for a closer moment.',
   },
   service_error: {
     heading: 'N10 is unavailable',

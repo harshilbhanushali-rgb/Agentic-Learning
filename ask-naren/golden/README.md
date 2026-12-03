@@ -12,6 +12,8 @@ here was written from the prompt, so it cannot echo the prompt back
 | `naren-2026-11-04.json` | yes | 11 graded cases + 1 timeout + 6 session-wide themes. The golden set. |
 | `naren-2026-11-04.replay.json` | yes | The same session as one conversation, in `audit/live_conversation/converse.py` format. |
 | `pull_turns.mjs` | yes | Pulls stored turns for a time window from `ask_naren.turns`. |
+| `experts-2026-12-02.json` | yes | 14 questions for Prateek's and Paul's calls, all phrased "a client asked...". |
+| `experts-gaps-2026-12-03.json` | yes | 14 checks for what that set could not catch (B8 of the 2026-12-03 audit): the incident question asked bare, bare product questions, runs with only Naren ticked, naming a person, "what comes up most" with everyone. Each case says what to `expect`. |
 | `recordings/2026-11-04-naren/` | **no** (git-ignored) | `video.mp4`, `transcript.md`, `turns_raw.json`, `screenshots/`. |
 
 `recordings/` is ignored on purpose: the repo is public, and the raw responses cite client
@@ -352,3 +354,18 @@ Naren said he'll keep testing. For each new session:
 4. Add a `<date>.json` with cases in the same shape. `naren_said` holds his words; `expected`
    only restates what he said. If he didn't say what the answer should contain, write the
    verdict and leave `must` short. Don't fill the gap yourself.
+
+
+## Expert checks (2026-12-03)
+
+`experts-gaps-2026-12-03.json` exists because every question in `experts-2026-12-02.json` is
+phrased "a client asked...", and the production incident was a BARE product question asked
+with only Naren ticked -- a case that set cannot reach. Conversations and messages may carry
+`experts` (whom to consult, as the site's chips send it); `null` on a message means everyone.
+Run it like the golden set:
+
+    ASK_NAREN_URL=http://127.0.0.1:8788 python ask-naren/audit/live_conversation/converse.py \
+        ask-naren/golden/experts-gaps-2026-12-03.json <runs-dir>/gaps.json
+
+and check each response against its `expect`. Runs cite client calls: keep them under the
+git-ignored `recordings/`.

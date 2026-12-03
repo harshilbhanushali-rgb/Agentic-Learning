@@ -95,8 +95,13 @@ async def verify_pgvector(store, pool_pairs: Sequence[dict], *, database: str,
     await check("brain_meta", brain)
 
     ok = all(c["ok"] for c in checks)
+    from ask_naren import experts
     return ok, {"status": "ok" if ok else "failed", "vector_store": "pgvector",
                 "database": database, "answerable_pairs_loaded": len(pool_pairs),
+                # Per expert (B3, 2026-12-03): after an expert is added or removed, this says
+                # whose exchanges the process actually loaded.
+                "answerable_pairs_by_expert": {e["key"]: e["exchanges"]
+                                               for e in experts.roster(pool_pairs)},
                 "checks": checks}
 
 

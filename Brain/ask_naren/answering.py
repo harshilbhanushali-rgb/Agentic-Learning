@@ -868,6 +868,35 @@ def decline_without_search(reason: str) -> dict:
     return {"outcome": DECLINED, "reason": reason, "message": _MESSAGES[reason]}
 
 
+def out_of_scope_decline(loaded: list[str], consulted: list[str]) -> dict:
+    """The `out_of_scope` decline, worded for whose calls are in this Brain (`loaded`) and
+    whom the CSM chose to consult (`consulted`), both as display names.
+
+    With only Naren loaded, the text it always had. Otherwise that text is FALSE -- Prateek's
+    and Paul's calls are largely about Joveo's products -- and it did harm (2026-12-03): a CSM
+    left on "Naren only" was told product questions cannot be answered and rewording will
+    not help, with no hint that ticking someone else would, and the decline, stored as the
+    turn's reply, was replayed to every later prompt in the thread as a fact. So when someone
+    loaded was left out, the decline names them and says to tick them; when nobody was, it
+    claims nothing about products and asks for the client situation instead.
+    """
+    if set(loaded) <= {"Naren"}:
+        return decline_without_search(OUT_OF_SCOPE)
+    from ask_naren import experts
+    left_out = [n for n in loaded if n not in consulted]
+    asked = experts.join_names(consulted or loaded)
+    if left_out:
+        message = (f"This doesn't look like something {asked}'s calls cover. "
+                   f"{experts.join_names(left_out)} {'is' if len(left_out) == 1 else 'are'} "
+                   "on calls about Joveo's products too, including its AI products -- tick "
+                   f"{experts.join_names(left_out)} to search those calls as well.")
+    else:
+        message = (f"Ask Naren answers from what {asked} said on real calls with clients, and "
+                   "this doesn't look like a question about client work or Joveo's products. "
+                   "If it is, say a little about the client and their situation.")
+    return {"outcome": DECLINED, "reason": OUT_OF_SCOPE, "message": message}
+
+
 def _answer(payload: dict, match: Match, rank: int, label_for) -> dict:
     return {
         "outcome": ANSWERED,
@@ -878,9 +907,10 @@ def _answer(payload: dict, match: Match, rank: int, label_for) -> dict:
     }
 
 
-def _decline(reason: str, match: Match | None, rank: int, label_for) -> dict:
+def _decline(reason: str, match: Match | None, rank: int, label_for,
+             people: list[str] | None = None) -> dict:
     declined = {"outcome": DECLINED, "reason": reason,
-                "message": _decline_message(reason, match)}
+                "message": _decline_message(reason, match, people)}
     # Recorded even on a decline: the spec defers decline-rate calibration to real usage,
     # and that is only answerable later if each decline says how close the match it turned
     # down actually was. On a decline this is the NEAREST candidate (rank 1); no single
@@ -899,12 +929,25 @@ def experts_speaker(scenario_key: str) -> str:
     return experts.speaker(scenario_key)
 
 
-def _decline_message(reason: str, match: Match | None) -> str:
+def _decline_message(reason: str, match: Match | None,
+                     people: list[str] | None = None) -> str:
     """The fixed decline text, naming whose exchange was in play when it was not Naren's
     (Naren's text is returned unchanged). Rewrites only these fixed strings, never any
-    exchange text."""
+    exchange text.
+
+    `people`, when given, is whose calls were SEARCHED (B9, 2026-12-03): after a search of
+    Naren, Prateek and Paul, "No close match in Naren's calls" was wrong whenever the
+    nearest miss happened to be Naren's. ["Naren"] keeps his text exactly."""
     from ask_naren import experts
     text = _MESSAGES[reason]
+    if people and list(people) != ["Naren"]:
+        whose = f"{experts.join_names(people)}'s calls"
+        for old, new in (("what Naren actually said", "what was actually said"),
+                         ("what Naren said", "what was said"),
+                         ("Naren's calls", whose), ("his history", "them"),
+                         ("his calls", "those calls")):
+            text = text.replace(old, new)
+        return text
     key = (match.pair.get("scenario_key") if match is not None else None)
     if match is None or experts.is_naren(key):
         return text

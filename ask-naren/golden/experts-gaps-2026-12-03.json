@@ -1,0 +1,26 @@
+[
+ {"name": "G01 the incident, asked bare, everyone ticked", "expect": "answered from Prateek; the quote backs the main claim",
+  "messages": ["tell me about the llm architecture and context training"]},
+ {"name": "G02 the incident, Naren only, then everyone in the same thread", "expect": "1: decline that says to tick Prateek and Paul (or an answer from Naren); 2: answered from Prateek, not declined because of turn 1",
+  "messages": [
+   {"message": "Tell me about the LLM architecture behind our AI products and how context training works.", "experts": ["naren"]},
+   {"message": "Tell me about the LLM architecture behind our AI products and how context training works.", "experts": null}
+  ]},
+ {"name": "G03 bare product question, everyone", "expect": "answered", "messages": ["How is our AI interviewer priced for a client?"]},
+ {"name": "G04 bare product question, everyone", "expect": "answered", "messages": ["What is one credit worth in our AI pricing?"]},
+ {"name": "G05 bare product question, Naren only", "expect": "decline that names Prateek/Paul to tick, or a Naren answer -- never 'rewording will not help'",
+  "experts": ["naren"], "messages": ["What is one credit worth in our AI pricing?"]},
+ {"name": "G06 bare product question, Prateek only", "expect": "answered from Prateek", "experts": ["prateek"],
+  "messages": ["Can our AI interviewer switch languages mid-interview?"]},
+ {"name": "G07 off-topic, everyone", "expect": "declined (searched first)", "messages": ["What's a good recipe for chicken biryani?"]},
+ {"name": "G08 off-topic, Naren only", "expect": "declined without a search, saying to tick the others", "experts": ["naren"],
+  "messages": ["What's a good recipe for chicken biryani?"]},
+ {"name": "G09 what comes up most, everyone", "expect": "rendered; Naren, Paul and Prateek take turns, Naren first", "messages": ["What comes up most often with clients?"]},
+ {"name": "G10 what comes up most, Naren only", "expect": "rendered; Naren's topics only, as before", "experts": ["naren"],
+  "messages": ["What comes up most often with clients?"]},
+ {"name": "G11 naming Paul, everyone ticked", "expect": "answered from Paul's calls only", "messages": ["How would Paul handle a client worried that knockout questions will cut their applicant volume?"]},
+ {"name": "G12 naming Prateek with only Naren ticked", "expect": "answered from Prateek's calls (naming overrides the ticks)", "experts": ["naren"],
+  "messages": ["How would Prateek explain which LLM our AI screening runs on?"]},
+ {"name": "G13 what does Prateek cover", "expect": "rendered topic list, Prateek's topics only", "messages": ["What does Prateek cover?"]},
+ {"name": "G14 naming Naren narrows nothing", "expect": "answered; may cite anyone", "messages": ["How would Naren handle a client who wants to pause all campaigns for a month?"]}
+]

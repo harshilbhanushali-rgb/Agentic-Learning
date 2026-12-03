@@ -64,6 +64,16 @@ describe('frequency', () => {
     ).toBeInTheDocument();
     expect(screen.getAllByText('9 calls')[0]).toBeInTheDocument();
   });
+
+  it('says whose calls each count is when the list holds more than one person', () => {
+    const scenarios = [
+      { scenario_key: 'ats_setup', description: '', support_calls: 300, call_coverage: 0.05 },
+      { scenario_key: 'paul:knockouts', description: '', support_calls: 12, call_coverage: 0.2 },
+    ];
+    render(<RenderedAnswer result={{ ...maximal.frequency, scenarios } as AskNarenRendered} />);
+    expect(screen.getByText('300 of Naren’s calls')).toBeInTheDocument();
+    expect(screen.getByText('12 of Paul’s calls')).toBeInTheDocument();
+  });
 });
 
 /* The two exchange views NAME THEIR SCENARIO, always (issue #52). A carried identifier can

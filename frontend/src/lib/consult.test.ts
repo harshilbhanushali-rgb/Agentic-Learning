@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { CONSULT_STORAGE_KEY, consultPayload, loadConsult, saveConsult, toggleConsult } from '@/lib/consult';
+import { CONSULT_STORAGE_KEY, availableFrom, consultPayload, consultSummary, loadConsult, saveConsult, toggleConsult } from '@/lib/consult';
 
 afterEach(() => window.localStorage.clear());
 
@@ -24,5 +24,48 @@ describe('whom to consult', () => {
     expect(toggleConsult(['paul'], 'paul')).toEqual(['paul']);
     expect(toggleConsult(['paul'], 'naren')).toEqual(['naren', 'paul']);
     expect(toggleConsult(['naren', 'paul'], 'naren')).toEqual(['paul']);
+  });
+});
+
+describe('the line beside the chips', () => {
+  it('says who is consulted', async () => {
+    const { consultSummary } = await import('@/lib/consult');
+    expect(consultSummary(['naren', 'prateek', 'paul'])).toBe('Everyone');
+    expect(consultSummary(['paul'])).toBe('Paul only');
+    expect(consultSummary(['naren', 'prateek'])).toBe('Naren + Prateek');
+  });
+});
+
+describe('whose calls the waiting line says are searched', () => {
+  it('names exactly who is ticked among those loaded', async () => {
+    const { searchedCalls } = await import('@/lib/consult');
+    expect(searchedCalls(['naren'])).toBe('Naren’s');
+    expect(searchedCalls(['prateek'])).toBe('Prateek’s');
+    expect(searchedCalls(['naren', 'paul'])).toBe('Naren’s and Paul’s');
+    expect(searchedCalls(['naren', 'prateek', 'paul'])).toBe('Naren’s, Prateek’s and Paul’s');
+    expect(searchedCalls(['prateek'], ['naren'])).toBe('Naren’s');
+  });
+});
+
+describe('only who the service says is loaded (B3)', () => {
+  it('builds the chips from the service, and everyone the site knows when it cannot ask', () => {
+    expect(availableFrom(['naren'])).toEqual(['naren']);
+    expect(availableFrom(['paul', 'naren', 'someone_new'])).toEqual(['naren', 'paul']);
+    expect(availableFrom(null)).toEqual(['naren', 'prateek', 'paul']);
+    expect(availableFrom([])).toEqual(['naren', 'prateek', 'paul']);
+  });
+
+  it('drops a remembered choice of someone not loaded', () => {
+    saveConsult(['prateek']);
+    expect(loadConsult(['naren', 'paul'])).toEqual(['naren', 'paul']);
+    saveConsult(['prateek', 'paul']);
+    expect(loadConsult(['naren', 'paul'])).toEqual(['paul']);
+  });
+
+  it('everyone loaded ticked is sent as nothing, and summarised as everyone', () => {
+    expect(consultPayload(['naren', 'paul'], ['naren', 'paul'])).toBeUndefined();
+    expect(consultPayload(['naren'], ['naren', 'paul'])).toEqual(['naren']);
+    expect(consultSummary(['naren', 'paul'], ['naren', 'paul'])).toBe('Everyone');
+    expect(toggleConsult(['naren'], 'paul', ['naren', 'paul'])).toEqual(['naren', 'paul']);
   });
 });

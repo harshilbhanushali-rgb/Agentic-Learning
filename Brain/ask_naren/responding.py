@@ -190,11 +190,15 @@ async def respond(message: str, pool: RetrievalPool, gateway, *, embed_query, th
             message, turns, pool, gateway, embed_query=embed_query, label_for=label_for,
             playbook_for=playbook_for, scenarios_for=scenarios_for, time_left=time_left)
 
+    # Whose calls these are (B5, 2026-12-03): passed only when not Naren alone, so a
+    # classifier written before experts existed still works and his prompt is unchanged.
+    people = composing.consulted_people(pool)
     try:
         # The flag is passed only when on, so a classifier written before #25 still works.
         decision, _meta = await classify(
             message, gateway, thread=turns,
-            **({"rewrite": True} if search_from_conversation else {}))
+            **({"rewrite": True} if search_from_conversation else {}),
+            **({"people": people} if people != ["Naren"] else {}))
     except Exception:                       # noqa: BLE001 -- see the docstring
         # ONE definition of the fallback, shared with intake's own retry exhaustion. Two
         # copies of a safety net is two places for them to stop agreeing.
@@ -313,7 +317,7 @@ async def respond(message: str, pool: RetrievalPool, gateway, *, embed_query, th
         # Deliberately a decline rather than a question back: there is nothing the CSM could
         # reword that would put a product fact into Naren's call transcripts.
         return _with_intake(
-            answering.decline_without_search(answering.OUT_OF_SCOPE), decision)
+            answering.out_of_scope_decline(composing.loaded_people(pool), people), decision)
 
     return _with_intake(
         await answer_searched(_search_text(decision), embed_query=embed_query), decision)
