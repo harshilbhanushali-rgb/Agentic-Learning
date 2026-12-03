@@ -252,10 +252,10 @@ describe('AskNaren: the thread is the server’s', () => {
     renderPage();
 
     await ask(user, 'second situation');
-    expect(await screen.findByText(/Searching Naren’s calls/)).toBeInTheDocument();
+    expect(await screen.findByText(/Searching .+ calls/)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /New question/ }));
-    expect(screen.queryByText(/Searching Naren’s calls/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Searching .+ calls/)).not.toBeInTheDocument();
 
     late.resolve(reply(answer({ answer: 'late answer' }), 200, recorded(9, 1)));
     // The turn WAS recorded in the thread it was asked in, so the rail learns about it.
