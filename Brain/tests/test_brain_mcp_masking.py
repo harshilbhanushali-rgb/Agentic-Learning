@@ -46,9 +46,41 @@ def test_person_name_that_is_an_everyday_word_is_left_alone():
     assert "Turner" not in m.text("Turner said yes")
 
 
-def test_joveo_staff_and_naren_are_never_hidden():
+def test_experts_and_joveo_kept_but_joveo_staff_hidden():
     m = _masker()
-    assert m.text("Naren and Asha from Joveo") == "Naren and Asha from Joveo"
+    # A course names only the experts; a colleague is a person like any other.
+    assert m.text("Naren, Prateek and Asha from Joveo") == "Naren, Prateek and [name] from Joveo"
+
+
+def test_the_net_hides_a_capitalised_word_that_is_not_ordinary():
+    m = Masker(NameLists(), frozenset({"we", "asked", "about", "the", "feed", "said", "yes"}))
+    # "Delphine" is on no list: it is caught because it is not an ordinary word.
+    assert m.text("we asked Delphine about the feed") == "we asked [name] about the feed"
+
+
+def test_contractions_and_plural_acronyms_are_not_names():
+    m = Masker(NameLists(), frozenset({"we", "need", "the", "and", "ready", "are"}))
+    assert m.text("I'm sure we need the IDs and URLs") == "I'm sure we need the IDs and URLs"
+
+
+def test_call_filenames_become_dated_placeholders():
+    m = Masker(NameLists(), frozenset({"see", "call"}))
+    assert m.text("see 20240625_globex_joveo_weekly_sync_ab12cd34") == "see [call 2024-06-25]"
+
+
+def test_underscored_words_are_judged_separately():
+    m = Masker(NameLists(), frozenset({"we", "put", "it", "as"}))
+    assert m.text("we put it as Jovio_indeed") == "we put it as Jovio_indeed"
+
+
+def test_casing_counts_only_mid_sentence_words():
+    from brain_mcp.masking import Casing
+    c = Casing()
+    for _ in range(3):
+        c.add_text("Hello there. We asked Delphine and the team. Hello again, we spoke to Delphine.")
+    assert "delphine" in c.names()           # capitalised mid-sentence, never lowercase
+    assert "hello" not in c.names()          # capitalised only at the start of a sentence
+    assert "team" in c.ordinary()
 
 
 def test_free_mail_domain_is_not_a_company():
@@ -125,3 +157,81 @@ def test_joveo_for_filename_and_database_domains():
     names.add_domain("initechlogistics.com")
     m = Masker(names, frozenset())
     assert m.text("globex asked Initechlogistics") == "[client] asked [client]"
+
+
+# -- fixes from the 2026-12-04 bug hunt on the rewrite (all names made up) --------------------
+
+def _plain(everyday=("we", "asked", "about", "it", "visit", "and", "said", "the", "see")):
+    return Masker(NameLists(), frozenset(everyday))
+
+
+def test_apostrophe_prefixed_surnames_are_hidden():
+    names = NameLists()
+    names.add_person("Priya D'Souza")
+    m = Masker(names, frozenset({"we", "asked", "about", "it", "o'clock"}))
+    assert m.text("We asked D'Souza about it") == "We asked [name] about it"
+    assert m.text("we asked O'Branagan about it") == "we asked [name] about it"   # the net
+    assert m.text("we asked about it at five o'clock") == "we asked about it at five o'clock"
+
+
+def test_client_subdomain_on_a_kept_vendor_host_is_hidden():
+    m = _plain()
+    assert m.text("visit zorbex.taleo.net") == "visit [client].taleo.net"
+    assert m.text("visit careers.icims.com") == "visit careers.icims.com"
+    assert m.text("see boards.greenhouse.io/zorbex") == "see boards.greenhouse.io/[client]"
+
+
+def test_more_domain_endings_are_hidden():
+    out = _plain().text("visit zorbexu.edu and zorbex.gov and zorbexco.info")
+    assert "zorbex" not in out
+
+
+def test_mid_sentence_surname_built_from_an_ordinary_word_is_hidden():
+    m = Masker(NameLists(), frozenset({"we", "asked", "and", "brown", "sander", "dismiss"}))
+    assert m.text("we asked Browning and Sanders") == "we asked [name] and [name]"
+    # ...but a sentence-initial inflected word is still rescued
+    assert m.text("Dismissing it.") == "Dismissing it."
+
+
+def test_known_attendee_with_a_dictionary_name_is_hidden():
+    names = NameLists()
+    names.add_speaker("Hazel Quill", "hazel@zorbex.com", False)
+    # "hazel" is a dictionary word but the transcripts never use it in lowercase
+    m = Masker(names, frozenset({"we", "asked", "hazel"}), spoken=frozenset({"we", "asked"}))
+    assert m.text("we asked Hazel") == "we asked [name]"
+
+
+def test_hyphenated_and_spaced_filenames_name_their_client():
+    names = NameLists()
+    names.add_filename("20240625-zorbexia-joveo-call.txt")
+    m = Masker(names, frozenset({"the", "call", "said"}))
+    assert m.text("the zorbexia call") == "the [client] call"
+    assert m.text("see 20240625-zorbexia-joveo-call") == "see [call 2024-06-25]"
+
+
+def test_known_company_in_capitals_is_hidden():
+    names = NameLists()
+    names.add_domain("target.com")
+    m = Masker(names, frozenset({"target", "said", "our"}))
+    assert m.text("TARGET said") == "[client] said"
+    assert m.text("our target said") == "our target said"
+
+
+def test_damaged_cache_and_sidecars_do_not_crash(tmp_path):
+    from brain_mcp.masking import from_corpus
+    corpus = tmp_path / "rec"
+    corpus.mkdir()
+    (corpus / "a.txt").write_text("Speaker One\nhello there\n\nSpeaker Two\nhi again\n")
+    (corpus / "a.speakers.json").write_text("[]")
+    (corpus / "b.speakers.json").write_text('{"speakers": ["Jane Roe", null, 3]}')
+    cache = tmp_path / "cache.json"
+    for junk in ("[]", "null", "123", '{"fingerprint": "x", "ordinary": 5}'):
+        cache.write_text(junk)
+        from_corpus([corpus], dictionary=frozenset(), cache=cache).text("Jane Roe")
+
+
+def test_email_pattern_stays_fast_on_a_long_blob():
+    import time
+    t = time.time()
+    _plain().text("a." * 20000 + " x" * 10 + "z" * 60000)
+    assert time.time() - t < 2

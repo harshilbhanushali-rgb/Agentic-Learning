@@ -18,7 +18,7 @@ import psycopg  # noqa: E402
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 
 from brain_mcp import masking  # noqa: E402
-from brain_mcp.store import (Brain, NotAllowed, call_date, corpus_dirs,  # noqa: E402
+from brain_mcp.store import (BRAIN_DIR, Brain, NotAllowed, call_date, corpus_dirs,  # noqa: E402
                              expert_of, suggested_courses, transcript)
 
 EXPERTS = {"naren": "Naren Shankar", "prateek": "Prateek Mishra", "paul": "Paul Bacon"}
@@ -77,7 +77,8 @@ def mask(show_client_names: bool):
     if _masker is None:
         files, accounts = brain().masking_seeds()
         _masker = masking.from_corpus(corpus_dirs(), vocabulary=brain().live_keys(),
-                                      filenames=files, domains=accounts)
+                                      filenames=files, domains=accounts,
+                                      cache=BRAIN_DIR / ".brain_mcp_cache.json")
     return _masker
 
 
@@ -224,8 +225,8 @@ def get_call_context(pair_id: int, lines_before: int = 6, lines_after: int = 10,
     for ln in lines[lo:hi]:
         if ln.role == "expert":
             who = EXPERTS[expert]
-        elif ln.role == "joveo":
-            who = f"{ln.speaker.split()[0]} (Joveo)" if ln.speaker.split() else "Joveo"
+        elif ln.role == "joveo" and not show_client_names:
+            who = "Joveo colleague"  # a course has no reason to name one
         elif ln.role == "client" and not show_client_names:
             who = clients.setdefault(ln.speaker, f"Client {len(clients) + 1}")
         else:
