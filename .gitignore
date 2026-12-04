@@ -89,3 +89,5 @@ Brain/artifacts/*
 # Brain MCP suggested courses: names Prateek's and Paul's situations, some of which
 # describe partner deals -- kept off this PUBLIC repo (decided 2026-12-04). Local only.
 Brain/buckets.yaml
+# Brain MCP masking cache: the transcripts' ordinary words and every speaker line (NAMES).
+Brain/.brain_mcp_cache.json

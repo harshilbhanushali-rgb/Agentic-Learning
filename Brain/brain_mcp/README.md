@@ -55,14 +55,37 @@ The 13 suggested courses name Prateek's and Paul's situations, some of which des
 deals, so the file is git-ignored and never goes to this public repo. Copy it from a teammate
 who has it; without it, `suggest_courses` says so and Claude groups situations itself.
 
-## Client names
+## Names
 
-Hidden by default as `[client]`, `[name]`, `[email]`, from every call's `speakers.json`
-attendee list, every call filename and playbook evidence domain in the database, and any web
-domain that is not an industry name (`masking.py`). SQL error messages are masked too. Job boards, ATS vendors and platforms
-(Indeed, Workday, SAP...) stay visible: they are the subject matter. It is **best effort**: a
-client mentioned only in speech, or misspelt by the transcriber, can slip through. Reread
-before publishing. `show_client_names=true` is for your own understanding, never for Honen.
+Hidden by default: emails (`[email]`), client domains and companies (`[client]`), call
+filenames (`[call 2024-06-25]`), and **every person's name except the three experts**, Joveo
+colleagues included (`[name]`). `masking.py` judges each word, using:
+
+- every attendee list, every transcript speaker line, every call filename, and the playbooks'
+  evidence domains;
+- **the net:** a capitalised word that the transcripts write mid-sentence but (almost) never in
+  lowercase is a name, which catches people and companies no list holds, misspellings and
+  cities.
+
+Kept visible: Naren, Prateek, Paul; Joveo and MOJO; job boards, ATS vendors and tools (Indeed,
+Workday, SAP, Jira...); languages, countries, months; recruiting jargon; the situation names'
+own words. SQL error messages are masked too.
+
+**Measured 2026-12-04** on all 22,312 texts of the 120 live situations, against the 442 terms
+the first course builds removed by hand (6,061 occurrences):
+
+| | before | after |
+|---|---|---|
+| leak terms still visible | 96.5% | 19.9% (about 850 of these are kept on purpose: MOJO, "Pratik", industry names, months, regions) |
+| ordinary words hidden in name-free playbook text | 77 | 0 (the 4 changes are real client names) |
+| time to mask everything | 122 s | 16 s |
+
+What still gets through: names that are also ordinary words (Will, Happy, Wells), unknown
+ALL-CAPS acronyms, and the odd misspelling of an ordinary word. **Reread before publishing.**
+`show_client_names=true` is for your own understanding, never for Honen.
+
+The first build reads every transcript once (about 30 s) and caches what it learns in
+`Brain/.brain_mcp_cache.json`, git-ignored because it holds names.
 
 ## Tests
 
