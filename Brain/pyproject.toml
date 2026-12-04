@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["preprocessing*", "shared*", "v1*", "v2*", "db*", "ego_trap*"]
+include = ["preprocessing*", "shared*", "v1*", "v2*", "db*", "ego_trap*", "brain_mcp*"]
 
 [project]
 name = "narens-brain"
@@ -35,6 +35,9 @@ dependencies = [
     #   uv pip install --python .venv/Scripts/python.exe uvicorn fastapi
     "uvicorn>=0.30",
     "fastapi>=0.141",
+    # The Brain MCP (brain_mcp/), a local stdio server Claude Code runs to read the Brain for
+    # course building. Pinned below 2: mcp 2.x renamed FastMCP and changed its API.
+    "mcp>=1.9,<2",
 ]
 
 [project.optional-dependencies]
