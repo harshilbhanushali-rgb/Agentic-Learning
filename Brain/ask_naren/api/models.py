@@ -88,9 +88,19 @@ class Intake(_Open):
 
 class Citation(_Open):
     label: str
-    call_filename: str
+    call_filename: str = Field(default="", description="Empty on a docs citation (ADR 0020).")
     pair_id: int | None = Field(default=None, description="Absent on a Layer C answer.")
-    scenario_key: str
+    scenario_key: str = Field(default="", description="Empty on a docs citation (ADR 0020).")
+    kind: Literal["docs"] | None = Field(
+        default=None, description="'docs' when the quote is from Joveo's product docs, not a "
+                                  "call (ADR 0020); absent on a call citation.")
+    url: str | None = Field(default=None, description="The docs page; present only on a docs "
+                                                      "citation.")
+    release_notes: bool | None = Field(default=None, description="On a docs citation: the "
+                                       "page is release notes, which describe a launch.")
+
+
+DocRef = dict  # {label, url, product, title, release_notes}: one product-docs page
 
 
 class Match(_Open):
@@ -144,6 +154,13 @@ class Answered(_Open):
     my_reply: str | None = Field(default=None, description="Present only on a contrast.")
     drawn_from: list[dict] | None = Field(
         default=None, description="Present only on a composed answer: the calls it drew on.")
+    basis: Literal["calls", "docs", "calls_and_docs"] | None = Field(
+        default=None, description="What the answer rests on; present only when product docs "
+                                  "were searched (ADR 0020). 'docs' must be shown labelled as "
+                                  "docs, never as an expert's advice.")
+    docs_used: list[DocRef] | None = Field(
+        default=None, description="Present only when product docs were searched: the docs "
+                                  "pages the answer drew on, the quoted one first.")
 
 
 class Declined(_Open):

@@ -589,3 +589,99 @@ def test_a_rework_whose_carried_id_names_another_call_carries_nothing():
                             "call_filename": "a_call_from_the_previous_brain.txt"}])
     pairs, _ = composing.carried_material(turns, _pool())
     assert pairs == []
+
+
+# -- product docs (ADR 0020) ----------------------------------------------------------------
+
+from shared.cortex_search import DocHit  # noqa: E402
+
+DOC_URL = "https://docs.joveo.ai/ai-chatbot/channels/whatsapp"
+RN_URL = "https://docs.joveo.ai/ai-career-sites/releases/i18n"
+DOC_TEXT = ("WhatsApp needs a Joveo-provisioned number and carrier registration before the "
+            "chatbot can go live on it.")
+RN_TEXT = "Add a language from the Site language menu and the whole site is translated."
+
+
+class FakeDocs:
+    """Two chunks; every search returns both, the WhatsApp one first."""
+
+    def __init__(self):
+        self.searches = 0
+
+    def search(self, vec, k=5, projects=None):
+        self.searches += 1
+        return [DocHit(0.8, "ai-chatbot", "WhatsApp", "Setup", "AI Chatbot > WhatsApp > Setup",
+                       "topic", DOC_TEXT, DOC_URL, "AI Chatbot", "content", "section",
+                       "2026-12-01T00:00:00"),
+                DocHit(0.7, "ai-career-sites", "Internationalization", "Adding a language",
+                       "AI Career Sites > [Release notes] Internationalization > Adding a language",
+                       "topic", RN_TEXT, RN_URL, "AI Career Sites", "release-notes", "section",
+                       "2026-12-08T06:12:09")][:k]
+
+
+def _run_docs(*payloads, message="can the chatbot run on WhatsApp", docs=None):
+    gw, embed = StubGateway(*payloads), Embedder()
+    docs = FakeDocs() if docs is None else docs
+    result = asyncio.run(composing.respond(
+        message, (), _pool(), gw, embed_query=embed, label_for=lambda call: f"L:{call}",
+        playbook_for=_playbook_for, docs=docs))
+    return result, gw, embed, docs
+
+
+def test_without_docs_nothing_mentions_them_and_no_new_fields():
+    result, gw, _ = _run(_plan("how to test the pixel"), _written(TEST_REPLY, TEST_CALL))
+    assert "docs" not in gw.calls[0]["prompt"].lower()
+    assert "OFFICIAL PRODUCT DOCS" not in gw.calls[1]["prompt"]
+    assert "doc identifier" not in gw.calls[1]["prompt"]
+    assert "basis" not in result and "docs_used" not in result
+
+
+def test_docs_are_shown_labelled_with_no_extra_embedding_call():
+    _result, gw, embed, docs = _run_docs(_plan("whatsapp chatbot"), _written(DOC_TEXT, DOC_URL))
+    assert len(embed.calls) == 1                      # the same vectors search the docs
+    assert docs.searches >= 1
+    assert "official product documentation" in gw.calls[0]["prompt"]   # the planner knows
+    writer = gw.calls[1]["prompt"]
+    assert "OFFICIAL PRODUCT DOCS" in writer and DOC_TEXT in writer and f"(doc: {DOC_URL})" in writer
+    assert "[Release notes] Internationalization" in writer and "(last updated 2026-12-08)" in writer
+    assert "Never present a docs passage as something said on a call" in writer
+
+
+def test_a_docs_quote_is_cited_as_docs_and_the_basis_is_docs():
+    result, _, _, _ = _run_docs(_plan("whatsapp chatbot"), _written(DOC_TEXT, DOC_URL, [DOC_URL]))
+    assert result["outcome"] == "answered"
+    c = result["citation"]
+    assert c["kind"] == "docs" and c["url"] == DOC_URL
+    assert c["label"] == "AI Chatbot docs: WhatsApp" and c["release_notes"] is False
+    assert c["call_filename"] == "" and "match" not in result
+    assert result["basis"] == "docs" and result["drawn_from"] == []
+    assert [d["url"] for d in result["docs_used"]] == [DOC_URL]
+
+
+def test_a_docs_quote_plus_a_call_is_calls_and_docs_and_calls_stay_calls():
+    result, _, _, _ = _run_docs(_plan("whatsapp chatbot"),
+                                _written(DOC_TEXT, DOC_URL, [DOC_URL, SETUP_CALL, RN_URL]))
+    assert result["basis"] == "calls_and_docs"
+    assert [d["call_filename"] for d in result["drawn_from"]] == [SETUP_CALL]   # no urls here
+    assert [d["url"] for d in result["docs_used"]] == [DOC_URL, RN_URL]
+    assert result["docs_used"][1]["release_notes"] is True
+    assert result["docs_used"][1]["label"].endswith("(release notes)")
+
+
+def test_a_call_quote_with_docs_shown_but_unused_is_calls():
+    result, _, _, _ = _run_docs(_plan("where to place the pixel"),
+                                _written(SETUP_REPLY, SETUP_CALL, [SETUP_CALL]))
+    assert result["citation"]["call_filename"] == SETUP_CALL and "kind" not in result["citation"]
+    assert result["basis"] == "calls" and result["docs_used"] == []
+
+
+def test_a_docs_quote_that_is_not_verbatim_is_not_an_answer():
+    bad = _written("WhatsApp works out of the box with no setup at all, anywhere.", DOC_URL)
+    result, _, _, _ = _run_docs(_plan("whatsapp chatbot"), bad, bad)
+    assert result["outcome"] == "declined"
+
+
+def test_with_docs_out_of_scope_searches_before_declining():
+    result, gw, embed, _ = _run_docs(_plan(kind="out_of_scope"), _written(DOC_TEXT, DOC_URL))
+    assert len(embed.calls) == 1 and len(gw.calls) == 2     # searched and written, not refused
+    assert result["outcome"] == "answered" and result["basis"] == "docs"

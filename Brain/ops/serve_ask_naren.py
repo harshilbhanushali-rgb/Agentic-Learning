@@ -133,6 +133,14 @@ ANSWER_SHORTLIST_K = 20
 # rigidity can be judged live. False restores the router exactly.
 COMPOSE = True
 
+# PRODUCT DOCS (ADR 0020, decided 2026-12-15): with COMPOSE on, the same searches also find the
+# nearest chunks of Joveo's published product docs (Cortex), the writer sees them in their own
+# labelled block, and an answer may rest on them -- cited as docs, never as a call. OFF until the
+# golden set is run docs off vs on. The chunks are read from the local store built by
+# ops/chunk_cortex.py (CORTEX_CHUNKS_DB overrides the path); production reads them from
+# brain.cortex_chunks once that store is loaded. False is exactly the path before docs existed.
+PRODUCT_DOCS = False
+
 # THE VECTOR STORE, and the rollback switch for ADR 0008. "pinecone" ships; "memory"
 # restores the pre-0008 behaviour exactly -- embed the whole pool at startup and search a
 # numpy matrix in-process.
@@ -520,6 +528,18 @@ def _load_key_moves(conn, pairs: list[dict]) -> dict[str, list]:
     return moves
 
 
+def _load_docs():
+    """The product-docs index (ADR 0020), loaded once at startup and read-only. A missing store
+    is a startup failure, not a silent docs-off: PRODUCT_DOCS was turned on deliberately."""
+    import os
+    from shared.cortex_search import CortexIndex
+    path = (os.environ.get("CORTEX_CHUNKS_DB")
+            or str(Path(__file__).resolve().parent.parent / "cortex_kb" / "chunks.db"))
+    index = CortexIndex.load(path)
+    print(f"product docs: {len(index)} chunks from {path}", file=sys.stderr)
+    return index
+
+
 def build_label_resolver():
     """The two filename resolvers, sharing ONE account index read once at startup.
 
@@ -666,6 +686,7 @@ async def _run(args) -> int:
 
         gateway = AsyncGatewayClient()
         embed_query = _embed_query(gateway)
+        docs = _load_docs() if PRODUCT_DOCS and COMPOSE else None
 
         async def answer(situation: str, thread=()) -> dict:
             # Through responding.respond, not answer_situation directly (issue #14): intake
@@ -685,7 +706,7 @@ async def _run(args) -> int:
                 search_from_conversation=SEARCH_FROM_CONVERSATION,
                 answer_sees_conversation=ANSWER_SEES_CONVERSATION,
                 wide_retry=WIDE_RETRY, k=ANSWER_SHORTLIST_K,
-                time_left=admission.seconds_left, compose=COMPOSE)
+                time_left=admission.seconds_left, compose=COMPOSE, docs=docs)
 
         if args.ask:
             # One message, no thread. `--ask` is a single-shot check of the whole path.
