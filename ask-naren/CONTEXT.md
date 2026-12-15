@@ -9,10 +9,22 @@ The on-demand, text-based internal tool where a CSM describes a situation and re
 _Avoid_: coaching bot, Naren chatbot, the chatbot.
 
 **Grounded answer**:
-An Ask Naren answer that cites the specific past call it rests on. Ask Naren never returns an answer without one — if nothing close enough exists, it declines rather than answering ungrounded.
+An Ask Naren answer that cites the specific source it rests on: a past call, or (decided 2026-12-15, not built, `docs/adr/0020-...`) a product docs page. Ask Naren never returns an answer without one — if nothing close enough exists, it declines rather than answering ungrounded.
 
 **IT MEANS SOMETHING WEAKER ON A LAYER C ANSWER, and the difference is recorded in `docs/adr/0009-a-layer-c-answer-is-verified-at-build-time-and-at-request-time.md`.** A Layer B answer paraphrases ONE exchange and its verified quote covers essentially the whole answer. A Layer C answer summarises N playbook moves and its verified quote covers ONE of them — the rest were verified offline, at build time, by the verbatim snap that validated the Layer C method. "This answer rests on something Naren really said" holds on both paths; "every claim was verified against a transcript in this request" holds only on Layer B.
 _Avoid_: cited answer, sourced answer.
+
+**Product docs**:
+Joveo's published product documentation, read from Cortex: what a product does and how it is set up, as Joveo states it officially. Distinct from what an expert said on a call, which is how a situation was handled with a real client.
+_Avoid_: knowledge base, Cortex (Cortex is the system the docs come from, not the docs).
+
+**Doc chunk**:
+One searchable piece of a product docs page: a section, one FAQ question, or one API endpoint, carrying its product, page, link, kind (release notes, FAQ, support, API, content) and a topic line. A chunk from a release-notes page is always labelled as such.
+_Avoid_: doc snippet, passage.
+
+**Docs answer**:
+A grounded answer that rests on product docs alone because no expert call covers the question. It carries the docs label and page link and no expert quote, so it is never read as an expert's advice (`docs/adr/0020-...`).
+_Avoid_: fallback answer, generic answer.
 
 **Pairs-only prompt**:
 The Ask Naren prompt variant that answers using only the matched `kb_pair` (Brain's Layer B), with no playbook context.
@@ -23,7 +35,7 @@ The Ask Naren prompt variant that adds the scenario's Brain Layer C playbook (`k
 _Avoid_: variant B, playbook prompt.
 
 **Grounding gate**:
-The check Ask Naren runs at request time, before a grounded answer reaches the CSM: the model's returned quote must verify as verbatim against a **grounding source** it was actually shown, and the answer is cited to the source the quote is really in. Since 2026-11-07 a quote of 8 or more words found in a shown source other than the one the model named is re-cited there rather than refused; a shorter quote must be in the source named. There is ONE gate; what differs between answer paths is the grounding source, never whether an answer has one. Two sources are built: a retrieved `kb_pair`'s response text, and a playbook's evidence quotes (issue #17). On failure Ask Naren regenerates once and then declines rather than showing an unverified answer. This is what makes the citation guarantee in `docs/adr/0002-citations-are-unredacted.md` a property of every live answer instead of a statistic from an offline eval.
+The check Ask Naren runs at request time, before a grounded answer reaches the CSM: the model's returned quote must verify as verbatim against a **grounding source** it was actually shown, and the answer is cited to the source the quote is really in. Since 2026-11-07 a quote of 8 or more words found in a shown source other than the one the model named is re-cited there rather than refused; a shorter quote must be in the source named. There is ONE gate; what differs between answer paths is the grounding source, never whether an answer has one. Two sources are built: a retrieved `kb_pair`'s response text, and a playbook's evidence quotes (issue #17). A third is decided, not built: a **doc chunk**'s text (`docs/adr/0020-...`). On failure Ask Naren regenerates once and then declines rather than showing an unverified answer. This is what makes the citation guarantee in `docs/adr/0002-citations-are-unredacted.md` a property of every live answer instead of a statistic from an offline eval.
 _Avoid_: quote check, verbatim check, hallucination filter.
 
 **Retrieval floor**:
