@@ -31,6 +31,7 @@ PATTERNS = {
     "OpenAI/Anthropic-style key": re.compile(r"(?<![A-Za-z0-9])sk-(?:ant-)?[A-Za-z0-9_\-]{20,}"),
     "GitHub token": re.compile(r"\b(?:ghp|gho|ghs|ghu)_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{30,}"),
     "Slack token": re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
+    "Prompter API key": re.compile(r"\bprompter_[A-Za-z0-9_\-]{30,}"),
     "AWS access key": re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
     "private key": re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
     # NAME_KEY = "long literal" -- an assignment, not a lookup like os.environ["X_KEY"]
