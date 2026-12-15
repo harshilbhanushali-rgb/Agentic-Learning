@@ -514,9 +514,14 @@ _DOCS_RULES = [
     "calls, the docs, both, or neither.",
     "- On what a product does, is called or includes, the docs are current and the calls may "
     "be older: where they disagree, follow the docs and say so.",
-    "- Never present a docs passage as something said on a call, or a call as official "
-    "documentation. When the answer rests only on the docs, say that it comes from Joveo's "
-    "product documentation.",
+    # Golden run 2026-12-15: with the narrower "never present a docs passage as said on a call",
+    # 1 of 14 docs-on answers still credited documentation content to the expert, inside an
+    # answer that used both. The rule now says where EACH point comes from.
+    "- Say where each point comes from. A point from the product docs is Joveo's "
+    "documentation: never something anyone said or does on a call. A point from a call is that "
+    "person's. When the answer uses both, keep them apart rather than putting everything under "
+    "one name, and when it rests only on the docs, say that it comes from Joveo's product "
+    "documentation.",
     "- A docs passage marked [Release notes] announces a launch: when you use one, say it is "
     "from those release notes.",
 ]
@@ -614,7 +619,7 @@ def build_write_prompt(message: str, turns, searches: list[str], pairs: list[dic
         *(_DOCS_RULES if docs else []),
         ("- Keep the substance of what was said, not just its topic: the reasons given for "
          "why it matters to the client, and any offer, condition or next step committed to. "
-         "Features without the reasons lose what makes these answers work." if others else
+         "Features without the reasons lose what makes these answers work." if others or docs else
          "- Keep the substance of what Naren said, not just its topic: the reasons he gives "
          "for why it matters to the client, and any offer, condition or next step he commits "
          "to. Features without his reasons lose what makes his answers work."),
@@ -623,7 +628,7 @@ def build_write_prompt(message: str, turns, searches: list[str], pairs: list[dic
         "- Answer in the form the question asks for. A question put the way a client would "
         "put it gets an answer the CSM can say to that client, speaking as Joveo. A question "
         f"about handling a situation gets a walkthrough of how "
-        f"{'they handle' if others else 'Naren handles'} it. Fit the "
+        f"{'they handle' if others else 'to handle' if docs else 'Naren handles'} it. Fit the "
         "length to that.",
         f"- Where {calls_of} say different things about the same fact, go with the most "
         "recent call.",

@@ -644,7 +644,7 @@ def test_docs_are_shown_labelled_with_no_extra_embedding_call():
     writer = gw.calls[1]["prompt"]
     assert "OFFICIAL PRODUCT DOCS" in writer and DOC_TEXT in writer and f"(doc: {DOC_URL})" in writer
     assert "[Release notes] Internationalization" in writer and "(last updated 2026-12-08)" in writer
-    assert "Never present a docs passage as something said on a call" in writer
+    assert "never something anyone said or does on a call" in writer
 
 
 def test_a_docs_quote_is_cited_as_docs_and_the_basis_is_docs():
@@ -693,3 +693,19 @@ def test_a_short_docs_quote_cited_with_a_trailing_slash_still_verifies_and_count
                                 _written(short, DOC_URL + "/", [DOC_URL + "/", RN_URL + "/"]))
     assert result["outcome"] == "answered" and result["citation"]["url"] == DOC_URL
     assert [d["url"] for d in result["docs_used"]] == [DOC_URL, RN_URL]
+
+
+def test_with_docs_each_point_is_attributed_and_nothing_assumes_naren_speaks():
+    _result, gw, _, _ = _run_docs(_plan("whatsapp chatbot"), _written(DOC_TEXT, DOC_URL))
+    writer = gw.calls[1]["prompt"]
+    assert "Say where each point comes from." in writer
+    assert "a walkthrough of how to handle it." in writer
+    assert "Naren handles it" not in writer and "Keep the substance of what Naren said" not in writer
+
+
+def test_without_docs_the_naren_lines_are_unchanged():
+    _result, gw, _ = _run(_plan("how to test the pixel"), _written(TEST_REPLY, TEST_CALL))
+    writer = gw.calls[1]["prompt"]
+    assert "a walkthrough of how Naren handles it." in writer
+    assert "Keep the substance of what Naren said" in writer
+    assert "Say where each point comes from." not in writer
