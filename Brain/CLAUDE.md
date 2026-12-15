@@ -126,6 +126,25 @@ Two namespaces in one Pinecone index: `"triggers"` (CLIENT utterances) and `"res
 
 SQLite `checkpoints.db` — item convention: `"ALL"` for Layer A, call stem (e.g. `"lumbertonisd_2026"`) for Layer B, `scenario_key` for Layer C.
 
+### PRODUCT DOCS (CORTEX), BUILT 2026-12-15 — OFF IN THE SERVICE (ADR 0020)
+
+Joveo's published product docs, read-only from Cortex. Separate from the call pipeline: nothing here
+touches Layer A-D tables.
+
+- `ops/sync_cortex.py` mirrors the docs into `cortex_kb/pages.json` (full export once, then deltas by
+  checkpoint; a missing `pages.json` forces a full sync). `CORTEX_KB_TOKEN` / `CORTEX_KB_BASE` in `.env`.
+- `shared/cortex_chunks.py` (pure) splits pages at headings: tables and code never split, one chunk
+  per FAQ question, release notes / FAQ / support / API labelled in the breadcrumb. `chunk_key` =
+  hash(breadcrumb + text) is the unit of incremental work.
+- `ops/chunk_cortex.py` reconciles into `cortex_kb/chunks.db` (SQLite): only new keys cost a model
+  call (a noun-phrase TOPIC LINE, not a sentence: sentence contexts opened "This chunk belongs to..."
+  41% of the time) plus one gemini-embedding-2 @ 3072 embedding, the same space as the exchanges.
+  Old chunks are removed only after every replacement is stored; a busy lock exits 75.
+- `shared/cortex_search.py` is exact cosine over the store; the Brain MCP exposes it as `search_docs`.
+- Production (written, never applied): migration `ask_naren/db/migrations/0004_cortex_chunks.sql`,
+  `ops/load_cortex_pgvector.py` (dry run by default), `ops/cortex_daily.sh` for cron on EC2.
+- Ask Naren use is behind `PRODUCT_DOCS` in `ops/serve_ask_naren.py`; see the ADR for why it is off.
+
 ### IN PROGRESS SINCE 2026-12-02: MORE EXPERTS (Prateek, Paul) — ADDITIVE, NOTHING OF NAREN'S CHANGES
 
 Plan + status + decisions: `../docs/superpowers/plans/2026-12-02-expert-brains-prateek-paul.md`.
