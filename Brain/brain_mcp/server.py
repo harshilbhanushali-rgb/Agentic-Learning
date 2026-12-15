@@ -5,10 +5,12 @@ Run by Claude Code over stdio (see brain_mcp/README.md):
 
 Claude sits in the middle: this server for the material, Honen's own MCP for writing the
 course. Nothing here is public, nothing here can write, and client names are hidden unless a
-tool is asked for them (decided 2026-12-04).
+tool is asked for them (decided 2026-12-04). Joveo's published product docs (Cortex) are
+searchable beside the calls, from the local store ops/chunk_cortex.py builds (2026-12-15).
 """
 from __future__ import annotations
 
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -18,11 +20,13 @@ import psycopg  # noqa: E402
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 
 from brain_mcp import masking  # noqa: E402
-from brain_mcp.store import (BRAIN_DIR, Brain, NotAllowed, call_date, corpus_dirs,  # noqa: E402
-                             expert_of, suggested_courses, transcript)
+from brain_mcp.store import (BRAIN_DIR, Brain, Embedder, NotAllowed, _env,  # noqa: E402
+                             call_date, corpus_dirs, expert_of, suggested_courses, transcript)
+from shared.cortex_search import DEFAULT_DB, CortexIndex  # noqa: E402
 
 EXPERTS = {"naren": "Naren Shankar", "prateek": "Prateek Mishra", "paul": "Paul Bacon"}
 THIN = 10  # a situation with fewer exchanges than this is a note, not a module
+DOC_KINDS = ("content", "release-notes", "faq", "support", "api")
 
 INSTRUCTIONS = """\
 This server reads the Brain: what Joveo's experts actually said on recorded client calls.
@@ -35,6 +39,15 @@ How the material is organised: a SITUATION is a kind of client moment (e.g. sett
 tracking). Each has a PLAYBOOK (the expert's usual arc, key moves with quotes, their own
 phrases, and pitfalls) and many EXCHANGES (what the client said, what the expert replied,
 word for word). Any exchange can be opened in its full call with get_call_context.
+
+Beside the calls are Joveo's PRODUCT DOCS (search_docs, list_doc_products): the official,
+published documentation of each product. The two answer different questions. The docs say what
+a product does, is called and includes, as Joveo states it now, and may be newer than any call;
+the exchanges say how an expert handled a real client. Where they disagree about the product,
+follow the docs and say so; for how to handle the client, follow the expert. A docs hit with
+release_notes=true describes a launch as of its date and is not updated afterwards: teach it as
+"at launch", not as the current state. Cite every docs fact by its page url in the course's
+notes, the way exchanges are cited by pair_id.
 
 Principles:
 - Shape the course from what the person asks for. Choose the situations yourself with
@@ -61,6 +74,8 @@ mcp = FastMCP("brain", instructions=INSTRUCTIONS)
 
 _brain: Brain | None = None
 _masker = None
+_embedder: Embedder | None = None
+_docs: CortexIndex | None = None
 
 
 def brain() -> Brain:
@@ -80,6 +95,32 @@ def mask(show_client_names: bool):
                                       filenames=files, domains=accounts,
                                       cache=BRAIN_DIR / ".brain_mcp_cache.json")
     return _masker
+
+
+def embed(text: str) -> list[float]:
+    """One query vector on the personal key; the same one serves exchanges and docs."""
+    global _embedder
+    if _embedder is None:
+        _embedder = Embedder()
+    return _embedder.embed(text)
+
+
+def docs() -> CortexIndex:
+    """The product docs store, loaded once. CORTEX_CHUNKS_DB (environment or Brain/.env)
+    overrides the default, Brain/cortex_kb/chunks.db of this checkout."""
+    global _docs
+    if _docs is None:
+        path = Path(_env().get("CORTEX_CHUNKS_DB") or DEFAULT_DB)
+        hint = ("build it with `python ops/chunk_cortex.py` from Brain/ (after ops/sync_cortex.py), "
+                "or point CORTEX_CHUNKS_DB at an existing chunks.db")
+        if not path.is_file():
+            raise NotAllowed(f"no product docs store at {path}; {hint}")
+        try:
+            _docs = CortexIndex.load(path)
+        except (sqlite3.Error, RuntimeError) as e:
+            raise NotAllowed(f"the product docs store at {path} cannot be read ({e}); {hint}") \
+                from None
+    return _docs
 
 
 def _check_expert(expert: str | None) -> str | None:
@@ -200,8 +241,63 @@ def search_exchanges(query: str, expert: str | None = None, situation: str | Non
         return [_exchange(r, m) for r in brain().search_words(query, keys, limit)]
     if search_mode != "meaning":
         raise NotAllowed("search_mode must be 'meaning' or 'words'")
-    rows = brain().search(brain().embed(query), keys, limit)
+    rows = brain().search(embed(query), keys, limit)
     return [_exchange(r, m, "similarity") for r in rows]
+
+
+@mcp.tool()
+def search_docs(query: str, product: str | None = None, kind: str | None = None,
+                limit: int = 8) -> list[dict]:
+    """Search Joveo's published product docs by meaning: what a product does and how it is set
+    up, officially. One call on the personal gateway key.
+
+    product: a project slug or product name from list_doc_products (e.g. "ai-scheduling" or
+    "AI Scheduling"); omit for all. kind: content | release-notes | faq | support | api; omit
+    for all. Each hit gives its product, page title, section, chunk_type (section |
+    faq_question | api_endpoint), page_kind, the text, the page url to cite, and similarity.
+    A release-notes hit says release_notes=true with page_updated_at: it describes a launch
+    and is not updated afterwards."""
+    if not (query or "").strip():
+        raise NotAllowed("search needs some words")
+    index = docs()
+    projects = None
+    if product:
+        want = product.strip().lower()
+        projects = sorted({p for p, name, _ in index.products()
+                           if want in (p.lower(), (name or "").lower())})
+        if not projects:
+            raise NotAllowed(f"no product {product!r} in the docs; see list_doc_products")
+    kind = (kind or "").strip().lower() or None
+    if kind is not None and kind not in DOC_KINDS:
+        raise NotAllowed(f"kind must be one of {', '.join(DOC_KINDS)}")
+    limit = max(1, min(int(limit), 30))
+    hits = index.search(embed(query), k=limit, projects=projects, kinds=[kind] if kind else None)
+    # NOT masked, deliberately: these are Joveo's own published docs, not client calls, so
+    # they name no client; masking would only blank product, partner and feature names.
+    out = []
+    for h in hits:
+        hit = {"product": h.product_name or h.project, "project": h.project, "title": h.title,
+               "section": h.section or None, "chunk_type": h.chunk_type,
+               "page_kind": h.page_kind, "text": h.text, "url": h.url,
+               "similarity": round(h.score, 3)}
+        if h.page_kind == "release-notes":
+            hit["release_notes"] = True
+            hit["page_updated_at"] = h.page_updated_at
+        out.append(hit)
+    return out
+
+
+@mcp.tool()
+def list_doc_products() -> list[dict]:
+    """Every product in the product docs, with how many searchable chunks it has in all and
+    by page kind. Use it to see what the docs cover and to pick search_docs' product filter."""
+    by: dict[str, dict] = {}
+    for (project, name, page_kind), n in docs().products().items():
+        p = by.setdefault(project, {"product": name or project, "project": project,
+                                    "chunks": 0, "by_kind": {}})
+        p["chunks"] += n
+        p["by_kind"][page_kind or "unknown"] = p["by_kind"].get(page_kind or "unknown", 0) + n
+    return sorted(by.values(), key=lambda p: -p["chunks"])
 
 
 @mcp.tool()
