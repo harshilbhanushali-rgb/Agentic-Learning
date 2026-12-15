@@ -40,6 +40,7 @@ from shared.cortex_chunks import Chunk, embedding_text, feature_area, page_chunk
 KB = BRAIN / "cortex_kb"
 DB = KB / "chunks.db"
 WORKERS = 2
+LOCK_BUSY_EXIT = 75  # EX_TEMPFAIL: another run holds the store; callers must not proceed
 PAGE_WORDS_FOR_CONTEXT = 5000
 
 SCHEMA = """
@@ -158,13 +159,15 @@ def main() -> None:
                          "the document ('This chunk belongs to...'), 'all' = every chunk")
     args = ap.parse_args()
 
-    # one run at a time: a second copy would pay for the same chunks twice
+    # One run at a time: a second copy would pay for the same chunks twice. Busy is a FAILURE
+    # exit, not success: the daily job loads the store into production after this step, and an
+    # exit 0 here let it load a store another run was still building (found in review).
     lock = open(KB / ".chunk.lock", "w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        print("another chunk_cortex run is in progress; exiting")
-        return
+        print("another chunk_cortex run is in progress; not touching the store", file=sys.stderr)
+        sys.exit(LOCK_BUSY_EXIT)
 
     want, names = desired_chunks()
     con = sqlite3.connect(DB)
@@ -176,7 +179,15 @@ def main() -> None:
         return
 
     product = lambda c: names.get(c.project, c.project)  # noqa: E731
-    con.executemany("DELETE FROM chunks WHERE chunk_key = ?", [(k,) for k in gone])
+
+    def remove_gone() -> None:
+        # Only once every replacement is stored: deleting first left a changed page with neither
+        # its old chunks nor its new ones for as long as the run took (found in review).
+        con.executemany("DELETE FROM chunks WHERE chunk_key = ?", [(k,) for k in gone])
+        con.commit()
+        if gone:
+            print(f"removed {len(gone)} chunks no page produces any more")
+
     for k in kept:
         c, page = want[k]
         meta = metadata(c, page, product(c))
@@ -191,6 +202,7 @@ def main() -> None:
     work = new + redo
     if not work:
         print("nothing new to embed")
+        remove_gone()
         return
 
     from shared.gateway import EMBED_MODEL, GatewayClient
@@ -216,10 +228,13 @@ def main() -> None:
             done += 1
             if done % 100 == 0:
                 print(f"  {done}/{len(work)} embedded", flush=True)
-    total = con.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
-    print(f"embedded {done} new chunks, {failed} failed (retried next run); {total} chunks stored")
     if failed:
+        # keep the old chunks: a page whose replacement failed still has its previous version
+        print(f"embedded {done}, {failed} failed (retried next run); old chunks kept until they succeed")
         sys.exit(1)
+    remove_gone()
+    total = con.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+    print(f"embedded {done} new chunks; {total} chunks stored")
 
 
 if __name__ == "__main__":
