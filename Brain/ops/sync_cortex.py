@@ -96,7 +96,12 @@ def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     state = json.loads(STATE.read_text()) if STATE.exists() else {}
     since = None if args.full else state.get("checkpoint")
-    pages = json.loads(PAGES.read_text()) if (PAGES.exists() and since) else {}
+    if since and not PAGES.exists():
+        # a checkpoint without the mirror it belongs to: a delta applied to nothing would be saved
+        # as the whole mirror, and the next chunk run would delete every chunk it no longer sees
+        print("state.json has a checkpoint but pages.json is missing; doing a full sync")
+        since = None
+    pages = json.loads(PAGES.read_text()) if since else {}
 
     try:
         items, deleted, removed, checkpoint = export(since)
