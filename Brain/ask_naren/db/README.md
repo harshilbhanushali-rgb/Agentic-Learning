@@ -13,7 +13,7 @@ goes there.
 | Schema | Holds | Created by |
 |---|---|---|
 | `extensions` | pgvector | `migrations/0001` |
-| `brain` | Brain's tables (from `Brain/db/schema.sql`), `trigger_vectors`, `schema_migrations` | `0001`, `0002`, and `ops/copy_brain_to_rds.py` |
+| `brain` | Brain's tables (from `Brain/db/schema.sql`), `trigger_vectors`, `cortex_chunks`, `schema_migrations` | `0001`, `0002`, `0004`, `ops/copy_brain_to_rds.py`, and `ops/load_cortex_pgvector.py` |
 | `ask_naren` | users, sessions, threads, turns, feedback | `frontend/db/migrations` |
 
 | Login | Used by | Can |
@@ -22,8 +22,9 @@ goes there.
 | `ask_naren_service` | the Python service (`DATABASE_URL`) | SELECT six `brain` tables; every session read-only |
 | `ask_naren_app` | the web app (`ASK_NAREN_DATABASE_URL`) | the `ask_naren` grants in `frontend/db/provision/grants.sql` |
 | `ask_naren_admin` | the users CLI, optional | users and sessions only |
+| `ask_naren_cortex_loader` | `ops/load_cortex_pgvector.py` from `ops/cortex_daily.sh` (`ASK_NAREN_CORTEX_LOADER_URL`) | read and write `brain.cortex_chunks` (product docs, migration `0004`); nothing else |
 
-All three are SQL-created. RDS has no equivalent of Neon's Console roles to avoid, but the
+All of them are SQL-created. RDS has no equivalent of Neon's Console roles to avoid, but the
 master user is a member of `rds_superuser`, and the web app refuses to serve as one
 (`frontend/src/server/privilege.ts`).
 
