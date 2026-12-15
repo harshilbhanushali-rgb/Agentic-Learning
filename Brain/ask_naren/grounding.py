@@ -126,8 +126,8 @@ def call_key(name: str | None) -> str:
     playbook evidence records `call` WITHOUT it, and the writer -- shown both -- names
     evidence calls with the extension (3 of 18 tries, 2026-11-06). That is the right call
     named in the other spelling, not a citation slip."""
-    norm = _norm(name)
-    return norm[:-4] if norm.endswith(".txt") else norm
+    norm = _norm(name).rstrip("/")  # a docs page url cited with a trailing slash (ADR 0020);
+    return norm[:-4] if norm.endswith(".txt") else norm  # call filenames never end in "/"
 
 
 def explain_failure(model_json: dict, sources: list[GroundingSource]) -> dict:

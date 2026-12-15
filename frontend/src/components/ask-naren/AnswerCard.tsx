@@ -36,10 +36,8 @@ function DocLink({ doc }: { doc: { label: string; url?: string } }) {
 /** Where a docs-quoted answer comes from (ADR 0020), said plainly: documentation, never an
  *  expert's words, and release notes named as such. */
 function docsCaption(result: AskNarenAnswer): string {
-  if (result.citation.release_notes) return "From Joveo's release notes";
-  return result.basis === 'docs'
-    ? "From Joveo's product docs — no expert call covers this"
-    : "From Joveo's product docs";
+  const where = result.citation.release_notes ? "From Joveo's release notes" : "From Joveo's product docs";
+  return result.basis === 'docs' ? `${where} — no expert call covers this` : where;
 }
 
 /** The answer as headings, lists and paragraphs (`answerBlocks`), all rendered as escaped text. */

@@ -31,7 +31,7 @@ describe('AnswerCard with product docs (ADR 0020)', () => {
 
   it('names release notes as release notes', () => {
     render(<AnswerCard result={answer({ citation: { ...docsCitation, release_notes: true }, basis: 'docs' })} />);
-    expect(screen.getByText("From Joveo's release notes")).toBeInTheDocument();
+    expect(screen.getByText("From Joveo's release notes — no expert call covers this")).toBeInTheDocument();
   });
 
   it('keeps a call-quoted answer as the expert, and lists the docs it also used', () => {

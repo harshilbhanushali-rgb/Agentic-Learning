@@ -685,3 +685,11 @@ def test_with_docs_out_of_scope_searches_before_declining():
     result, gw, embed, _ = _run_docs(_plan(kind="out_of_scope"), _written(DOC_TEXT, DOC_URL))
     assert len(embed.calls) == 1 and len(gw.calls) == 2     # searched and written, not refused
     assert result["outcome"] == "answered" and result["basis"] == "docs"
+
+
+def test_a_short_docs_quote_cited_with_a_trailing_slash_still_verifies_and_counts():
+    short = "WhatsApp needs a Joveo-provisioned number"          # under 8 words: no re-citing
+    result, _, _, _ = _run_docs(_plan("whatsapp chatbot"),
+                                _written(short, DOC_URL + "/", [DOC_URL + "/", RN_URL + "/"]))
+    assert result["outcome"] == "answered" and result["citation"]["url"] == DOC_URL
+    assert [d["url"] for d in result["docs_used"]] == [DOC_URL, RN_URL]
