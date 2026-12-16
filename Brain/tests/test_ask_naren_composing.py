@@ -695,10 +695,11 @@ def test_a_short_docs_quote_cited_with_a_trailing_slash_still_verifies_and_count
     assert [d["url"] for d in result["docs_used"]] == [DOC_URL, RN_URL]
 
 
-def test_with_docs_each_point_is_attributed_and_nothing_assumes_naren_speaks():
+def test_with_docs_docs_points_are_labelled_and_nothing_assumes_naren_speaks():
     _result, gw, _, _ = _run_docs(_plan("whatsapp chatbot"), _written(DOC_TEXT, DOC_URL))
     writer = gw.calls[1]["prompt"]
-    assert "Say where each point comes from." in writer
+    assert "say it comes from Joveo's product documentation." in writer
+    assert "Say where each point comes from." not in writer
     assert "a walkthrough of how to handle it." in writer
     assert "Naren handles it" not in writer and "Keep the substance of what Naren said" not in writer
 
@@ -708,4 +709,4 @@ def test_without_docs_the_naren_lines_are_unchanged():
     writer = gw.calls[1]["prompt"]
     assert "a walkthrough of how Naren handles it." in writer
     assert "Keep the substance of what Naren said" in writer
-    assert "Say where each point comes from." not in writer
+    assert "say it comes from Joveo's product documentation." not in writer

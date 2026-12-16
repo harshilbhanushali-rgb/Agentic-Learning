@@ -509,19 +509,25 @@ def _docs_block(docs) -> list[str]:
 
 #: The writer's rules for product docs, added only when docs were shown (ADR 0020).
 _DOCS_RULES = [
+    # Golden runs 2026-12-15: under "use whichever actually answers the question", docs became
+    # the answer's main source on 17 of 33 of Naren's questions that his calls already answer,
+    # and pulled general answers into setup detail (N1104-02). The docs now complement and
+    # supplement the calls instead of replacing them.
     "- The calls show how a real client situation was handled; the product docs say what a "
-    "product does and how it is set up. Use whichever actually answers the question: the "
-    "calls, the docs, both, or neither.",
+    "product does and how it is set up. When the calls answer the question, they are the "
+    "answer: use the docs to complement and supplement it -- what the calls leave out, or a "
+    "product fact the calls have out of date -- never to replace it or to take it into more "
+    "detail than the question asks for. When the calls do not answer it, the docs may answer "
+    "it on their own.",
     "- On what a product does, is called or includes, the docs are current and the calls may "
     "be older: where they disagree, follow the docs and say so.",
-    # Golden run 2026-12-15: with the narrower "never present a docs passage as said on a call",
-    # 1 of 14 docs-on answers still credited documentation content to the expert, inside an
-    # answer that used both. The rule now says where EACH point comes from.
-    "- Say where each point comes from. A point from the product docs is Joveo's "
-    "documentation: never something anyone said or does on a call. A point from a call is that "
-    "person's. When the answer uses both, keep them apart rather than putting everything under "
-    "one name, and when it rests only on the docs, say that it comes from Joveo's product "
-    "documentation.",
+    # 2026-12-15 a bare "never present a docs passage as said on a call" let 1 of 14 answers
+    # credit docs content to the expert; "say where each point comes from" then fixed that but
+    # made the writer give every source its own point, so Prateek's general platform-fee line
+    # landed in the Craigslist pricing answer (N1104-05) in 6 of 20 replays. This wording asks
+    # for the docs label without the per-source split: 0 of 20, no misattribution (2026-12-16).
+    "- A point from the product docs is Joveo's documentation, never something anyone said "
+    "or does on a call: when you use one, say it comes from Joveo's product documentation.",
     "- A docs passage marked [Release notes] announces a launch: when you use one, say it is "
     "from those release notes.",
 ]
