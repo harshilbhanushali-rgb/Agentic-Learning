@@ -710,3 +710,147 @@ def test_without_docs_the_naren_lines_are_unchanged():
     assert "a walkthrough of how Naren handles it." in writer
     assert "Keep the substance of what Naren said" in writer
     assert "say it comes from Joveo's product documentation." not in writer
+
+
+# -- current facts (exec feedback 2026-12-16): every call kept, product facts kept current ------
+
+import datetime  # noqa: E402
+
+from ask_naren import citations  # noqa: E402
+from ask_naren.retrieval import Match  # noqa: E402
+
+_RECENT = "20260601_acme_joveo_ai_screening_demo_0a1b2c3d.txt"
+_OLDER = "20250301_acme_joveo_ai_screening_demo_4e5f6a7b.txt"
+_UNDATED = "4c1ab82d-aaa9-45d2-a86c-e9a9e900905e.txt"
+
+
+def _fact_pair(call, n, scenario="s"):
+    return {"pair_id": n, "call_filename": call, "scenario_key": scenario,
+            "trigger_text": f"client {n}", "response_text": f"reply {n}"}
+
+
+def _on(monkeypatch, on=True):
+    monkeypatch.setattr(composing, "CURRENT_FACTS", on)
+    monkeypatch.setattr(composing, "_today", lambda: datetime.date(2026, 12, 17))
+
+
+def _prompt(monkeypatch, on=True, docs=()):
+    _on(monkeypatch, on)
+    pairs = [_fact_pair(_RECENT, 1), _fact_pair(_OLDER, 2), _fact_pair(_UNDATED, 3)]
+    return composing.build_write_prompt("what does it cost", [], ["cost"], pairs, [],
+                                        lambda c: c, docs=docs)
+
+
+def test_call_date_reads_only_the_filenames_own_date():
+    assert citations.call_date(_RECENT) == datetime.date(2026, 6, 1)
+    assert citations.call_date("20260515_joveo_na_integration_sandbox_work") == \
+        datetime.date(2026, 5, 15)
+    assert citations.call_date(_UNDATED) is None
+    assert citations.call_date("20261399_bad_date_0a1b2c3d.txt") is None
+    assert citations.call_date("") is None
+
+
+def test_the_writer_prompt_is_unchanged_by_current_facts(monkeypatch):
+    on, off = _prompt(monkeypatch, on=True), _prompt(monkeypatch, on=False)
+    assert on == off
+    assert "Never give a specific price" not in on and "older call" not in on
+
+
+def test_a_recent_call_wins_a_near_tie_but_not_a_clearly_better_older_match(monkeypatch):
+    _on(monkeypatch)
+    near = [Match(_fact_pair(_OLDER, 1), 0.800), Match(_fact_pair(_RECENT, 2), 0.795)]
+    assert [m.pair["pair_id"] for m in composing._recent_first(near, 2)] == [2, 1]
+    far = [Match(_fact_pair(_OLDER, 1), 0.800), Match(_fact_pair(_RECENT, 2), 0.780)]
+    assert [m.pair["pair_id"] for m in composing._recent_first(far, 2)] == [1, 2]
+    assert composing._recent_first(near, 2)[0].cosine == 0.795       # the real cosine is kept
+    assert len(composing._recent_first(near, 1)) == 1
+
+
+def test_older_calls_lists_only_old_or_undated_ai_product_calls(monkeypatch):
+    _on(monkeypatch)
+    expert_of = {_RECENT: "prateek", _OLDER: "prateek", _UNDATED: "paul",
+                 "20240101_x_joveo_y_0a1b2c3d.txt": "naren"}
+    out = composing._older_calls([_RECENT, _OLDER, _UNDATED, _OLDER,
+                                  "20240101_x_joveo_y_0a1b2c3d.txt"], expert_of, lambda c: f"L:{c}")
+    assert out == [
+        {"label": f"L:{_OLDER}", "call_filename": _OLDER, "date": "2025-03-01", "expert": "prateek"},
+        {"label": f"L:{_UNDATED}", "call_filename": _UNDATED, "date": None, "expert": "paul"},
+    ]
+
+
+def _ai_run(monkeypatch, on):
+    _on(monkeypatch, on)
+    reply = "Our AI screening asks the knockout questions first and scores the rest."
+    pairs = [{"pair_id": 7, "trigger_text": "how does screening work", "response_text": reply,
+              "call_filename": _OLDER, "scenario_key": "prateek:ai_screening_overview"}]
+    pool = retrieval.RetrievalPool(pairs, np.array([[1.0, 0.0, 0.0]]))
+    gw = StubGateway(_plan("how ai screening works"), _written(reply, _OLDER, [_OLDER]))
+    return asyncio.run(composing.respond(
+        "how does our AI screening work", (), pool, gw, embed_query=Embedder(),
+        label_for=lambda call: f"L:{call}", playbook_for=None, scenarios_for=None))
+
+
+def test_an_answer_resting_on_an_older_ai_product_call_lists_it_for_the_card(monkeypatch):
+    result = _ai_run(monkeypatch, on=True)
+    assert result["outcome"] == "answered"
+    assert result["older_calls"] == [{"label": f"L:{_OLDER}", "call_filename": _OLDER,
+                                      "date": "2025-03-01", "expert": "prateek"}]
+
+
+def test_switched_off_the_response_has_no_older_calls(monkeypatch):
+    assert "older_calls" not in _ai_run(monkeypatch, on=False)
+
+
+def test_a_naren_answer_lists_no_older_calls(monkeypatch):
+    _on(monkeypatch)
+    result, _, _ = _run(_plan("how to test the pixel"), _written(TEST_REPLY, TEST_CALL, [TEST_CALL]))
+    assert result["outcome"] == "answered" and result["older_calls"] == []
+
+
+class _CountingPool:
+    """Wraps a pool to record the k each search asks for."""
+    def __init__(self, pool):
+        self.pool, self.ks = pool, []
+
+    async def topk(self, vec, k):
+        self.ks.append(k)
+        return await self.pool.topk(vec, k)
+
+    def __getattr__(self, name):
+        return getattr(self.pool, name)
+
+
+def test_gather_all_asks_twice_as_deep_and_puts_a_near_tied_recent_call_first(monkeypatch):
+    _on(monkeypatch)
+    pairs = [_fact_pair(_OLDER, 1), _fact_pair(_RECENT, 2)]
+    pool = _CountingPool(retrieval.RetrievalPool(pairs, np.array([[1.0, 0.0, 0.0],
+                                                                 [0.995, 0.0998, 0.0]])))
+    async def embed(texts):
+        return np.array([[1.0, 0.0, 0.0] for _ in texts])
+    merged, _, _ = asyncio.run(composing.gather_all(["q"], pool, embed_query=embed))
+    assert pool.ks == [2 * composing.PER_SEARCH_K]
+    assert [m.pair["pair_id"] for m in merged] == [2, 1]
+    monkeypatch.setattr(composing, "CURRENT_FACTS", False)
+    pool.ks.clear()
+    merged, _, _ = asyncio.run(composing.gather_all(["q"], pool, embed_query=embed))
+    assert pool.ks == [composing.PER_SEARCH_K] and [m.pair["pair_id"] for m in merged] == [1, 2]
+
+
+def test_a_quote_cited_from_an_ai_experts_playbook_counts_as_that_experts_call(monkeypatch):
+    _on(monkeypatch)
+    quote = "We run knockout questions before anything else."
+    playbook = {"situation_signature": "Client asks how screening works.",
+                "key_moves": [{"name": "Knockouts first", "criterion": "Lead with knockouts",
+                           "evidence": [{"quote": quote, "call": _OLDER}]}]}
+    pairs = [{"pair_id": 9, "trigger_text": "how does it work", "response_text": "unrelated text",
+              "call_filename": "20260601_beta_joveo_demo_0a1b2c3d.txt",
+              "scenario_key": "prateek:ai_screening_overview"}]
+    pool = retrieval.RetrievalPool(pairs, np.array([[1.0, 0.0, 0.0]]))
+    gw = StubGateway(_plan("how ai screening works"), _written(quote, _OLDER, [_OLDER]))
+    result = asyncio.run(composing.respond(
+        "how does our AI screening work", (), pool, gw, embed_query=Embedder(),
+        label_for=lambda call: f"L:{call}",
+        playbook_for=lambda k: {"playbook": playbook} if k.startswith("prateek:") else None,
+        scenarios_for=None))
+    assert result["outcome"] == "answered"
+    assert [c["call_filename"] for c in result["older_calls"]] == [_OLDER]

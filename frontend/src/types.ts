@@ -247,6 +247,15 @@ export interface AskNarenIntake {
  *  close match" retried with the nearest 20. Absent when neither ran. */
 export type AskNarenRetry = 'searched' | 'wide';
 
+/** An older AI-product call an answer used (`older_calls`). `date` is ISO (YYYY-MM-DD), or
+ *  null when the call's filename carries no date. */
+export interface AskNarenOlderCall {
+  label: string;
+  call_filename: string;
+  date: string | null;
+  expert: string;
+}
+
 export interface AskNarenAnswer {
   outcome: 'answered';
   intake?: AskNarenIntake;
@@ -274,6 +283,10 @@ export interface AskNarenAnswer {
   basis?: 'calls' | 'docs' | 'calls_and_docs';
   /** The docs pages the answer drew on, the quoted one first (ADR 0020). */
   docs_used?: AskNarenDocRef[];
+  /** PRESENT ONLY WHEN `CURRENT_FACTS` IS ON (`Brain/ask_naren/composing.py`): the AI-product
+   *  calls (Prateek's, Paul's) the answer used that are over a year old or undated, decided by
+   *  the service. Non-empty means the card says product details may have changed since. */
+  older_calls?: AskNarenOlderCall[];
   /** PRESENT ONLY ON A CONTRAST (issue #21): the CSM's own reply, which `answer` is a
    *  comparison against. Rendering the comparison without it would be half an answer.
    *
