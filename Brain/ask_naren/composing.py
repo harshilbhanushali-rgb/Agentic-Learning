@@ -45,7 +45,8 @@ import time
 import uuid
 from collections import Counter
 
-from ask_naren import answering, citations, experts, grounding, rendering, threads
+from ask_naren import (answering, citations, experts, grounding, product_docs, rendering,
+                       threads)
 from ask_naren.retrieval import Match, RetrievalPool
 from shared.gateway import GatewayReplyNotJSON
 
@@ -1013,7 +1014,9 @@ async def respond(message: str, turns, pool: RetrievalPool, gateway, *, embed_qu
                   label_for=citations.resolve_label, playbook_for=None, scenarios_for=None,
                   time_left=None, docs=None) -> dict:
     """Answer one message by planning, gathering and writing. `turns` is already trimmed.
-    `docs` is the product-docs index (ADR 0020) or None, which is exactly the path before docs."""
+    `docs` is the product-docs index (ADR 0020) or None, which is exactly the path before docs.
+    A question the CSM asked calls only (`product_docs.choosing(False)`) takes that path too."""
+    docs = product_docs.for_this_question(docs)
     token = _REQUEST_ID.set(uuid.uuid4().hex[:8])
     started = time.perf_counter()
     _trace("start", turns=len(turns), message_chars=len(message))

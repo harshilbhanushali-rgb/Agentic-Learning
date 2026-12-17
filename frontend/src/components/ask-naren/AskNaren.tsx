@@ -11,7 +11,7 @@ import { N10Mark, PRODUCT_NAME } from '@/components/ask-naren/N10Mark';
 import { SIDEBAR_SLOT_ID } from '@/components/sidebarSlot';
 import { SituationForm } from '@/components/ask-naren/SituationForm';
 import { ConsultPicker } from '@/components/ask-naren/ConsultPicker';
-import { CONSULTABLE, type ExpertKey, availableFrom, consultPayload, loadConsult, saveConsult, searchedCalls } from '@/lib/consult';
+import { CONSULTABLE, type ExpertKey, availableFrom, consultPayload, loadConsult, loadDocs, saveConsult, saveDocs, searchedCalls } from '@/lib/consult';
 import { TurnActions } from '@/components/ask-naren/TurnActions';
 import { plainAnswer } from '@/components/ask-naren/plainAnswer';
 import { DeclineNotice } from '@/components/ask-naren/DeclineNotice';
@@ -87,16 +87,26 @@ export function AskNaren({
   user,
   initialThreads,
   loadedExperts = null,
+  docsLoaded = false,
 }: {
   user: { id: number; name: string };
   initialThreads: ThreadSummaryJson[];
   /** Expert keys the service reports as loaded (`GET /experts`); null when it could not say. */
   loadedExperts?: string[] | null;
+  /** The service has product docs loaded (`GET /experts` `docs`, 2026-12-18): offer the chip. */
+  docsLoaded?: boolean;
 }) {
   const [draft, setDraft] = useState('');
   // Who can be consulted: only who is loaded (B3). One person loaded means no picker at all.
   const available = useMemo(() => availableFrom(loadedExperts), [loadedExperts]);
   const picking = available.length > 1;
+  // The Product docs chip (2026-12-18). On until the remembered choice is read after mount,
+  // as `consult` is. With docs loaded the chips show even for one person: docs can be turned off.
+  const [docsOn, setDocsOn] = useState(true);
+  useEffect(() => { setDocsOn(loadDocs()); }, []);
+  const chooseDocs = (on: boolean) => { setDocsOn(on); saveDocs(on); };
+  const docs = docsLoaded ? docsOn : null;
+  const showPicker = picking || docsLoaded;
   // Whom to consult. Everyone until the remembered choice is read, after mount: reading
   // storage during render would differ between server and browser.
   const [consult, setConsult] = useState<ExpertKey[]>(() => available);
@@ -236,7 +246,7 @@ export function AskNaren({
     setFlash(null);
     setNote(null);
 
-    const r = await api.ask(asked, from.threadId, consultPayload(consult, available));
+    const r = await api.ask(asked, from.threadId, consultPayload(consult, available), docs === false);
     if (r.kind === 'signed_out') {
       signInAgain(from.threadId, asked);
       return;
@@ -384,8 +394,9 @@ export function AskNaren({
               </p>
             )}
             <div className="flex w-full flex-col gap-2">
-              {picking && (
-                <ConsultPicker value={consult} available={available} onChange={chooseConsult} disabled={asking !== null} />
+              {showPicker && (
+                <ConsultPicker value={consult} available={available} onChange={chooseConsult} disabled={asking !== null}
+                               docs={docs} onDocsChange={chooseDocs} />
               )}
               <SituationForm large value={draft} onChange={setDraft} onSubmit={ask} busy={asking !== null} />
             </div>
@@ -451,7 +462,7 @@ export function AskNaren({
                       <Reply>
                         <p className="flex items-center gap-3 pt-0.5 text-[15px] text-ink-2">
                           <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-primary" aria-hidden="true" />
-                          Searching {searchedCalls(consult, available)} calls for the closest exchange&hellip;
+                          Searching {searchedCalls(consult, available)} calls{docs ? ' and the product docs' : ''} for the closest exchange&hellip;
                         </p>
                       </Reply>
                     </div>
@@ -497,8 +508,9 @@ export function AskNaren({
                   {note}
                 </p>
               )}
-              {picking && (
-                <ConsultPicker value={consult} available={available} onChange={chooseConsult} disabled={asking !== null} compact />
+              {showPicker && (
+                <ConsultPicker value={consult} available={available} onChange={chooseConsult} disabled={asking !== null}
+                               docs={docs} onDocsChange={chooseDocs} compact />
               )}
               <SituationForm value={draft} onChange={setDraft} onSubmit={ask} busy={asking !== null} />
             </div>

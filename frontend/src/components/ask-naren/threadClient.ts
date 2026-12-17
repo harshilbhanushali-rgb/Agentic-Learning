@@ -88,7 +88,7 @@ export type AskResult =
   | { kind: 'answered'; result: AskNarenResponse; recorded: false };
 
 export async function ask(situation: string, threadId: number | null,
-                          experts?: string[]): Promise<AskResult> {
+                          experts?: string[], callsOnly = false): Promise<AskResult> {
   let res: Response;
   let body: unknown;
   try {
@@ -96,8 +96,10 @@ export async function ask(situation: string, threadId: number | null,
       method: 'POST',
       headers: JSON_BODY,
       // The thread itself is NOT sent: the route rebuilds it from storage (#46).
-      // `experts`: whom the CSM chose to consult; absent means everyone.
-      body: JSON.stringify({ situation, thread_id: threadId, ...(experts ? { experts } : {}) }),
+      // `experts`: whom the CSM chose to consult; absent means everyone. `docs: false`: the
+      // Product docs chip is off for this question (2026-12-18); absent means docs if loaded.
+      body: JSON.stringify({ situation, thread_id: threadId, ...(experts ? { experts } : {}),
+                             ...(callsOnly ? { docs: false } : {}) }),
     });
     // THE ONE STATUS THAT IS THE SIGNAL. A 401 is the proxy saying the session has ended,
     // which is not an answer and not a decline: nothing was asked of the service.

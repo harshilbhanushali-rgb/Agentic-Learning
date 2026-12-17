@@ -16,7 +16,7 @@ async def serve(answerer: Answerer, *, host: str = DEFAULT_HOST, port: int = DEF
                 on_shutdown: "Callable[[], Awaitable[None]] | None" = None,
                 gate: "admission.Admission | None" = None,
                 verify: "Verifier | None" = None, setup=None,
-                experts: "list[dict] | None" = None) -> None:
+                experts: "list[dict] | None" = None, docs_loaded: bool = False) -> None:
     """Serve until interrupted. AWAITED, because uvicorn owns the event loop.
 
     `uvicorn` is imported here rather than at module scope so `--ask` and the answer-path
@@ -41,7 +41,7 @@ async def serve(answerer: Answerer, *, host: str = DEFAULT_HOST, port: int = DEF
     gate = gate if gate is not None else admission.Admission()
     config = uvicorn.Config(
         build_app(answerer, ready=ready, on_shutdown=on_shutdown, gate=gate, verify=verify,
-                  setup=setup, experts=experts),
+                  setup=setup, experts=experts, docs_loaded=docs_loaded),
         host=host, port=port, log_level="info", access_log=False)
     server = uvicorn.Server(config)
     sock = config.bind_socket()

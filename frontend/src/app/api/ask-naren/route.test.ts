@@ -416,3 +416,25 @@ describe('POST /api/ask-naren: whom to consult (2026-12-02)', () => {
     expect(upstream).not.toHaveBeenCalled();
   });
 });
+
+describe('POST /api/ask-naren: the Product docs chip (2026-12-18)', () => {
+  it('forwards docs: false, and nothing when docs are on or not mentioned', async () => {
+    const { token } = await signedIn();
+    await ask(token, { situation: 'whatsapp chatbot', thread_id: null, docs: false });
+    expect(forwarded()).toEqual({ situation: 'whatsapp chatbot', thread: [], docs: false });
+    await ask(token, { situation: 'whatsapp chatbot', thread_id: null, docs: true });
+    expect(forwarded(1)).toEqual({ situation: 'whatsapp chatbot', thread: [] });
+    await ask(token, { situation: 'whatsapp chatbot', thread_id: null, docs: null });
+    expect(forwarded(2)).toEqual({ situation: 'whatsapp chatbot', thread: [] });
+  });
+
+  it('a docs choice that is not true or false is a 400 and nothing is forwarded', async () => {
+    const { token } = await signedIn();
+    for (const docs of ['false', 0, [false], {}]) {
+      const res = await ask(token, { situation: 's', thread_id: null, docs });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'invalid_docs' });
+    }
+    expect(upstream).not.toHaveBeenCalled();
+  });
+});

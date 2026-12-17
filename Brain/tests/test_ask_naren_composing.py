@@ -704,6 +704,28 @@ def test_with_docs_docs_points_are_labelled_and_nothing_assumes_naren_speaks():
     assert "Naren handles it" not in writer and "Keep the substance of what Naren said" not in writer
 
 
+def test_a_question_asked_calls_only_never_searches_the_loaded_docs():
+    # The CSM turned the "Product docs" chip off for this question (2026-12-18): docs are
+    # loaded, but the answer is exactly what it is on a service without them.
+    from ask_naren import product_docs
+    with product_docs.choosing(False):
+        result, gw, _embed, docs = _run_docs(_plan("how to test the pixel"),
+                                             _written(TEST_REPLY, TEST_CALL))
+    assert docs.searches == 0
+    assert "docs" not in gw.calls[0]["prompt"].lower()
+    assert "OFFICIAL PRODUCT DOCS" not in gw.calls[1]["prompt"]
+    assert "basis" not in result and "docs_used" not in result
+
+
+def test_a_question_that_leaves_docs_on_searches_them():
+    from ask_naren import product_docs
+    for choice in (None, True):
+        with product_docs.choosing(choice):
+            _result, _gw, _embed, docs = _run_docs(_plan("whatsapp chatbot"),
+                                                   _written(DOC_TEXT, DOC_URL))
+        assert docs.searches >= 1
+
+
 def test_without_docs_the_naren_lines_are_unchanged():
     _result, gw, _ = _run(_plan("how to test the pixel"), _written(TEST_REPLY, TEST_CALL))
     writer = gw.calls[1]["prompt"]
