@@ -6,6 +6,7 @@ matrix -- no index, no approximation. A query is embedded with the same model th
 embedding space.
 
     index = CortexIndex.load()                       # Brain/cortex_kb/chunks.db by default
+    index = CortexIndex.load_postgres(conn)          # brain.cortex_chunks (production)
     hits = index.search(gateway.embed_one(query), k=5, projects=["ai-scheduling"])
 
 Each hit also carries the page's product name, kind (content | release-notes | faq | support |
@@ -22,6 +23,15 @@ from dataclasses import dataclass
 import numpy as np
 
 DEFAULT_DB = pathlib.Path(__file__).resolve().parents[1] / "cortex_kb" / "chunks.db"
+
+
+def _from_vector_send(blob: bytes) -> np.ndarray:
+    """pgvector's binary form back to float32: int16 dims, int16 unused, big-endian float4s."""
+    dims = int.from_bytes(blob[:2], "big", signed=True)
+    vec = np.frombuffer(blob, dtype=">f4", offset=4)
+    if len(vec) != dims:
+        raise RuntimeError(f"a stored vector says {dims} dims but holds {len(vec)}")
+    return vec.astype(np.float32)
 
 
 @dataclass(frozen=True)
@@ -64,9 +74,38 @@ class CortexIndex:
             con.close()
         if not got:
             raise RuntimeError(f"no chunks in {db_path}; run ops/chunk_cortex.py first")
-        matrix = np.vstack([np.frombuffer(r[0], dtype=np.float32) for r in got])
+        return cls._built([np.frombuffer(r[0], dtype=np.float32) for r in got],
+                          [r[1:] for r in got], str(db_path))
+
+    @classmethod
+    def load_postgres(cls, conn) -> "CortexIndex":
+        """The same index from brain.cortex_chunks (migration 0004), which
+        ops/load_cortex_pgvector.py keeps in step with the SQLite store. Read ONCE, on the
+        service's read-only startup connection, and searched in memory exactly as the SQLite
+        store is: a few thousand chunks need no per-question database call.
+
+        The table is found through the search path (`brain, extensions` on RDS), as every other
+        Brain table is. Vectors come back as `vector_send`'s raw bytes -- int16 dims, int16
+        unused, then big-endian float4s -- over a binary cursor, so ~50 MB of floats is not
+        sent as ~100 MB of hex or text."""
+        got = conn.execute(
+            "select vector_send(embedding), project, title, section, breadcrumb, context, text, "
+            f"url, {', '.join(_META)} from cortex_chunks order by project, slug_path, ordinal",
+            binary=True).fetchall()
+        if not got:
+            raise RuntimeError("no chunks in brain.cortex_chunks; run ops/load_cortex_pgvector.py "
+                               "first")
+        return cls._built([_from_vector_send(bytes(r[0])) for r in got],
+                          [tuple(r[1:]) for r in got], "brain.cortex_chunks")
+
+    @classmethod
+    def _built(cls, vectors: list[np.ndarray], rows: list[tuple], source: str) -> "CortexIndex":
+        widths = {len(v) for v in vectors}
+        if len(widths) != 1:
+            raise RuntimeError(f"chunks in {source} have more than one width: {sorted(widths)}")
+        matrix = np.vstack(vectors)                  # float32 already: no second 50 MB copy
         matrix /= np.linalg.norm(matrix, axis=1, keepdims=True)
-        return cls([r[1:] for r in got], matrix)
+        return cls(rows, matrix)
 
     def __len__(self) -> int:
         return len(self._rows)

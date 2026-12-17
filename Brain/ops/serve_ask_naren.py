@@ -284,6 +284,8 @@ async def build_pool(hostaddr: str | None):
         following_by_pair = _load_call_adjacency(conn, pairs)
         index_name = _vector_index_for(conn)
         store_kind = _vector_store_for(conn)
+        # In the same window as everything else, so no question ever needs a database handle.
+        docs = _load_docs(conn) if PRODUCT_DOCS and COMPOSE else None
     finally:
         conn.close()
     if not pairs:
@@ -297,7 +299,7 @@ async def build_pool(hostaddr: str | None):
           flush=True)
     return (pool, moves_by_scenario, playbooks_by_scenario,
             coachable_scenarios, following_by_pair,
-            _verifier(store, store_kind, pairs, config.database_url))
+            _verifier(store, store_kind, pairs, config.database_url), docs)
 
 
 def _verifier(store, store_kind: str, pairs: list[dict], database_url: str):
@@ -528,15 +530,24 @@ def _load_key_moves(conn, pairs: list[dict]) -> dict[str, list]:
     return moves
 
 
-def _load_docs():
-    """The product-docs index (ADR 0020), loaded once at startup and read-only. A missing store
-    is a startup failure, not a silent docs-off: PRODUCT_DOCS was turned on deliberately."""
+def _load_docs(conn):
+    """The product-docs index (ADR 0020), loaded once at startup, on the startup connection,
+    and read-only. A missing or empty store is a startup failure, not a silent docs-off:
+    PRODUCT_DOCS was turned on deliberately.
+
+    WHERE FROM (2026-12-18): CORTEX_CHUNKS_DB names a SQLite store and always wins. Otherwise a
+    Brain database that has `cortex_chunks` (RDS after migration 0004) is read -- production --
+    and one without it (Neon, a laptop) falls back to the SQLite store ops/chunk_cortex.py
+    builds. Either way the index is searched in memory; no question touches the database."""
     import os
-    from shared.cortex_search import CortexIndex
-    path = (os.environ.get("CORTEX_CHUNKS_DB")
-            or str(Path(__file__).resolve().parent.parent / "cortex_kb" / "chunks.db"))
-    index = CortexIndex.load(path)
-    print(f"product docs: {len(index)} chunks from {path}", file=sys.stderr)
+    from shared import cortex_search
+    named = os.environ.get("CORTEX_CHUNKS_DB")
+    if not named and conn.execute("SELECT to_regclass('cortex_chunks')").fetchone()[0] is not None:
+        index, source = cortex_search.CortexIndex.load_postgres(conn), "brain.cortex_chunks"
+    else:
+        source = named or str(cortex_search.DEFAULT_DB)
+        index = cortex_search.CortexIndex.load(source)
+    print(f"product docs: {len(index)} chunks from {source}", file=sys.stderr)
     return index
 
 
@@ -678,7 +689,7 @@ async def _run(args) -> int:
 
     try:
         (pool, moves_by_scenario, playbooks_by_scenario, coachable_scenarios,
-         following_by_pair, verify) = await build_pool(args.hostaddr or None)
+         following_by_pair, verify, docs) = await build_pool(args.hostaddr or None)
         label_for, account_for = build_label_resolver()
         # None unless the constant above was edited. answer_situation treats None as
         # pairs-only, so the shipped path never touches the playbook code at all.
@@ -686,7 +697,6 @@ async def _run(args) -> int:
 
         gateway = AsyncGatewayClient()
         embed_query = _embed_query(gateway)
-        docs = _load_docs() if PRODUCT_DOCS and COMPOSE else None
 
         async def answer(situation: str, thread=()) -> dict:
             # Through responding.respond, not answer_situation directly (issue #14): intake
@@ -731,7 +741,7 @@ async def _run(args) -> int:
         from ask_naren.db.admin_setup import SetupJobs
         await api.serve(answer, host=args.host, port=args.port, ready=lambda: True,
                         on_shutdown=_close, verify=verify, setup=SetupJobs.from_env(),
-                        experts=experts.roster(pool.pairs))
+                        experts=experts.roster(pool.pairs), docs_loaded=docs is not None)
     finally:
         # Covers `--ask`, a startup failure and a bind failure. On Ctrl-C the lifespan
         # shutdown has already run `_close`, and this task is cancelled by then -- which is
