@@ -69,3 +69,28 @@ describe('only who the service says is loaded (B3)', () => {
     expect(toggleConsult(['naren'], 'paul', ['naren', 'paul'])).toEqual(['naren', 'paul']);
   });
 });
+
+describe('the Product docs chip (2026-12-18)', () => {
+  it('is on by default, remembered per browser, and anything unreadable is on', async () => {
+    const { DOCS_STORAGE_KEY, loadDocs, saveDocs } = await import('@/lib/consult');
+    expect(loadDocs()).toBe(true);
+    saveDocs(false);
+    expect(loadDocs()).toBe(false);
+    saveDocs(true);
+    expect(loadDocs()).toBe(true);
+    window.localStorage.setItem(DOCS_STORAGE_KEY, 'maybe');
+    expect(loadDocs()).toBe(true);
+  });
+
+  it('the line beside the chips says whether docs are searched, and nothing when none are loaded', async () => {
+    const { sourcesSummary } = await import('@/lib/consult');
+    expect(sourcesSummary(['naren', 'prateek', 'paul'], undefined, true)).toBe('Everyone + docs');
+    expect(sourcesSummary(['naren', 'prateek', 'paul'], undefined, false)).toBe('Everyone, calls only');
+    expect(sourcesSummary(['prateek'], undefined, true)).toBe('Prateek only + docs');
+    expect(sourcesSummary(['naren', 'paul'], undefined, false)).toBe('Naren + Paul, calls only');
+    expect(sourcesSummary(['naren', 'prateek', 'paul'], undefined, null)).toBe('Everyone');
+    // Only Naren loaded: the chips show for docs alone, and "Everyone" would claim more people.
+    expect(sourcesSummary(['naren'], ['naren'], true)).toBe('Naren + docs');
+    expect(sourcesSummary(['naren'], ['naren'], false)).toBe('Naren, calls only');
+  });
+});

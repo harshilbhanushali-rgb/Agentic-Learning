@@ -74,18 +74,22 @@ async def verify(verifier: VerifierDep) -> JSONResponse:
 
 @router.get("/experts", summary="Whose calls this process answers from",
             response_model=None,
-            responses={200: {"description": "`{experts: [{key, name, exchanges}]}`, Naren "
-                                            "first."},
+            responses={200: {"description": "`{experts: [{key, name, exchanges}], docs}`, "
+                                            "Naren first; `docs` is whether product docs "
+                                            "are loaded."},
                        404: {"description": "`not_configured`: built without a roster."}})
 async def experts_loaded(request: Request) -> JSONResponse:
     """WHO IS IN THIS BRAIN (B3, 2026-12-03): each expert whose exchanges were loaded, and
     how many. The site builds its "Answer from" chips from this, so a deployment whose Brain
     holds only Naren shows no picker instead of chips for people it cannot search. Read
-    from memory at startup: no slot, no database, no model."""
+    from memory at startup: no slot, no database, no model.
+
+    `docs` (2026-12-18): whether product docs (ADR 0020) are loaded. The site shows its
+    "Product docs" chip only when this is true."""
     roster = request.app.state.experts
     if roster is None:
         return JSONResponse({"status": "not_configured"}, status_code=404)
-    return JSONResponse({"experts": roster})
+    return JSONResponse({"experts": roster, "docs": request.app.state.docs_loaded})
 
 
 _NOT_FOUND = {"detail": "Not Found"}
@@ -176,9 +180,10 @@ async def ask(body: AskRequest, request: Request, gate: GateDep,
     `models` for why the response models document rather than filter.
     """
     # Whom the CSM chose to consult rides with the answer as context, as its deadline does:
-    # the work task created inside copies it (ask_naren/experts.consulting).
-    from ask_naren import experts
-    with experts.consulting(body.experts):
+    # the work task created inside copies it (ask_naren/experts.consulting). Whether to
+    # search the product docs rides the same way (ask_naren/product_docs.choosing).
+    from ask_naren import experts, product_docs
+    with experts.consulting(body.experts), product_docs.choosing(body.docs):
         answer = await unless_abandoned(
             admit_and_answer(answerer, body.situation, body.turns(), gate), request.receive)
     if answer is None:

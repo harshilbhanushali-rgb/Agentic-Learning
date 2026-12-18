@@ -183,6 +183,12 @@ export async function POST(request: NextRequest) {
     }
     experts = list as string[];
   }
+  // The Product docs chip (2026-12-18): only `false` (calls only) is forwarded. Absent, null or
+  // true all mean "use docs if the service has them", which is the service's default.
+  if (sent.docs !== undefined && sent.docs !== null && typeof sent.docs !== 'boolean') {
+    return Response.json({ error: 'invalid_docs' }, { status: 400, headers: JSON_HEADERS });
+  }
+  const callsOnly = sent.docs === false;
   let threadId: number | null = null;
   if (sent.thread_id !== undefined && sent.thread_id !== null) {
     threadId = typeof sent.thread_id === 'number' ? parseThreadId(sent.thread_id) : null;
@@ -211,7 +217,7 @@ export async function POST(request: NextRequest) {
 
   const askedAt = new Date();
   const { status, text, headers } = await forward(
-    JSON.stringify({ situation, thread, ...(experts ? { experts } : {}) }));
+    JSON.stringify({ situation, thread, ...(experts ? { experts } : {}), ...(callsOnly ? { docs: false } : {}) }));
   const answeredAt = new Date();
 
   const response = recordable(status, text);

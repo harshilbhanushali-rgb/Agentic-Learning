@@ -85,3 +85,39 @@ export function consultSummary(keys: ExpertKey[], available: readonly ExpertKey[
   if (names.length === 0 || names.length === available.length) return 'Everyone';
   return names.length === 1 ? `${names[0]} only` : names.join(' + ');
 }
+
+/**
+ * THE PRODUCT DOCS CHIP (2026-12-18): Joveo's product docs (ADR 0020) as a source beside the
+ * people, shown only when the service reports them loaded. On by default; off sends the
+ * question as calls only. Remembered per browser under its own key, guarded like the people's.
+ * Design: https://claude.ai/artifact/Rj4WE7czKwfqYLekwswzRq.
+ */
+export const DOCS_STORAGE_KEY = 'ask-naren-docs';
+
+/** The remembered docs choice: off only when "false" was stored; anything else is on. */
+export function loadDocs(): boolean {
+  try {
+    return window.localStorage.getItem(DOCS_STORAGE_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export function saveDocs(on: boolean): void {
+  try {
+    window.localStorage.setItem(DOCS_STORAGE_KEY, on ? 'true' : 'false');
+  } catch {
+    // Not remembered on this browser; the choice still applies to this visit.
+  }
+}
+
+/** "Everyone + docs", "Paul only, calls only": the line beside the chips. `docs` is null
+ *  when the service has no docs loaded, and the line is then exactly the people's. With one
+ *  person loaded the chips show for docs alone, and that person is named: "Everyone" would
+ *  claim more people than there are. */
+export function sourcesSummary(keys: ExpertKey[], available: readonly ExpertKey[] = ALL, docs: boolean | null = null): string {
+  const only = available.length === 1 ? CONSULTABLE.find(e => e.key === available[0])?.name : undefined;
+  const who = only ?? consultSummary(keys, available);
+  if (docs === null) return who;
+  return docs ? `${who} + docs` : `${who}, calls only`;
+}

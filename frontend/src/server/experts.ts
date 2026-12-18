@@ -12,46 +12,54 @@ import { createServiceGate, resolveServiceUrl } from '@/server/serviceUrl';
  * the page can never be pointed at a host that is not the service.
  *
  * A success is kept for CACHE_MS: who is loaded changes only when the service restarts.
+ *
+ * `docs` (2026-12-18): whether the service has Joveo's product docs loaded (ADR 0020), so the
+ * page shows its "Product docs" chip. True only when the service says exactly `true`; false
+ * whenever it cannot say, so an older service shows no chip.
  */
 const TIMEOUT_MS = 2_000;
 export const CACHE_MS = 5 * 60_000;
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
+export type Loaded = { experts: string[] | null; docs: boolean };
+const UNKNOWN: Loaded = { experts: null, docs: false };
+
 export function createExpertsLookup(
   serviceBase: () => Promise<{ ok: true; base: string } | { ok: false; reason: string }>,
   fetchImpl: Fetch = fetch,
   now: () => number = Date.now,
 ) {
-  let cached: { keys: string[]; at: number } | null = null;
-  return async function loadedExperts(): Promise<string[] | null> {
-    if (cached && now() - cached.at < CACHE_MS) return cached.keys;
+  let cached: { loaded: Loaded; at: number } | null = null;
+  return async function loadedExperts(): Promise<Loaded> {
+    if (cached && now() - cached.at < CACHE_MS) return cached.loaded;
     try {
       const target = await serviceBase();
-      if (!target.ok) return null;
+      if (!target.ok) return UNKNOWN;
       const res = await fetchImpl(`${target.base}/experts`, {
         cache: 'no-store',
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
-      if (res.status !== 200) return null;
-      const body = (await res.json()) as { experts?: unknown };
-      if (!Array.isArray(body.experts)) return null;
+      if (res.status !== 200) return UNKNOWN;
+      const body = (await res.json()) as { experts?: unknown; docs?: unknown };
+      if (!Array.isArray(body.experts)) return UNKNOWN;
       const keys = body.experts
         .map(e => (e && typeof e === 'object' ? (e as { key?: unknown }).key : undefined))
         .filter((k): k is string => typeof k === 'string');
-      if (!keys.length) return null;
-      cached = { keys, at: now() };
-      return keys;
+      if (!keys.length) return UNKNOWN;
+      const loaded = { experts: keys, docs: body.docs === true };
+      cached = { loaded, at: now() };
+      return loaded;
     } catch {
-      return null;
+      return UNKNOWN;
     }
   };
 }
 
-let lookup: (() => Promise<string[] | null>) | null = null;
+let lookup: (() => Promise<Loaded>) | null = null;
 
 /** The process-wide lookup, built on first use from the same settings as the proxy route. */
-export function loadedExperts(): Promise<string[] | null> {
+export function loadedExperts(): Promise<Loaded> {
   if (!lookup) {
     const target = resolveServiceUrl(process.env.ASK_NAREN_SERVICE_URL, process.env.ASK_NAREN_ALLOWED_SERVICE_HOSTS);
     lookup = createExpertsLookup(createServiceGate(target));

@@ -594,6 +594,57 @@ describe('AskNaren Answer from chips follow who is loaded (B3)', () => {
   });
 });
 
+describe('AskNaren Product docs chip (2026-12-18)', () => {
+  afterEach(() => window.localStorage.clear());
+
+  it('is not offered when the service has no docs loaded, and nothing about docs is sent', async () => {
+    const user = userEvent.setup();
+    render(<AskNaren user={USER} initialThreads={[]} loadedExperts={['naren', 'paul']} />);
+    expect(screen.queryByRole('button', { name: /Product docs/ })).not.toBeInTheDocument();
+    await ask(user);
+    expect(askBodies()[0]).not.toHaveProperty('docs');
+  });
+
+  it('is on by default, and sends nothing while on', async () => {
+    const user = userEvent.setup();
+    render(<AskNaren user={USER} initialThreads={[]} loadedExperts={['naren', 'paul']} docsLoaded />);
+    expect(screen.getByRole('button', { name: /Product docs/ })).toHaveAttribute('aria-pressed', 'true');
+    await ask(user);
+    expect(askBodies()[0]).not.toHaveProperty('docs');
+  });
+
+  it('turned off, sends the question calls only and remembers it', async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<AskNaren user={USER} initialThreads={[]} loadedExperts={['naren', 'paul']} docsLoaded />);
+    await user.click(screen.getByRole('button', { name: /Product docs/ }));
+    await ask(user);
+    expect(askBodies()[0].docs).toBe(false);
+    unmount();
+    render(<AskNaren user={USER} initialThreads={[]} loadedExperts={['naren', 'paul']} docsLoaded />);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Product docs/ })).toHaveAttribute('aria-pressed', 'false'));
+  });
+
+  it('shows with only Naren loaded, beside his chip that cannot be turned off', () => {
+    render(<AskNaren user={USER} initialThreads={[]} loadedExperts={['naren']} docsLoaded />);
+    expect(screen.getByRole('button', { name: /Naren/ })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: /Product docs/ })).toBeInTheDocument();
+  });
+
+  it('the waiting line says the docs are searched only when they are', async () => {
+    const user = userEvent.setup();
+    routes.ask = () => new Promise(() => {});
+    const { unmount } = render(<AskNaren user={USER} initialThreads={[]} loadedExperts={['naren']} docsLoaded />);
+    await ask(user);
+    expect(await screen.findByText(/Searching Naren’s calls and the product docs for the closest exchange/)).toBeInTheDocument();
+    unmount();
+    window.localStorage.setItem('ask-naren-docs', 'false');
+    render(<AskNaren user={USER} initialThreads={[]} loadedExperts={['naren']} docsLoaded />);
+    await ask(user);
+    expect(await screen.findByText(/Searching Naren’s calls for the closest exchange/)).toBeInTheDocument();
+  });
+});
+
 describe('AskNaren /help', () => {
   it('shows what Ask Naren can do, and sends nothing to the service', async () => {
     const user = userEvent.setup();

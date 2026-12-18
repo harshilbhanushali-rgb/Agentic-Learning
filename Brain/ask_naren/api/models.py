@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, Union
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from ask_naren.threads import ThreadTurn
 
@@ -54,6 +54,13 @@ class AskRequest(BaseModel):
                     "empty means everyone. A key the Brain does not hold simply matches "
                     "nothing.",
         examples=[["naren", "prateek"]])
+    docs: StrictBool | None = Field(
+        default=None,
+        description="Whether to search Joveo's product docs (ADR 0020) for this question "
+                    "(2026-12-18). False answers from calls only; absent, null or true uses "
+                    "the docs when this service has them loaded (`GET /experts` says). Strictly "
+                    "true or false: a string is a 400.",
+        examples=[False])
 
     @field_validator("situation")
     @classmethod
