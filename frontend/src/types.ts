@@ -184,6 +184,23 @@ export interface AskNarenCitation {
   /** Whose words the quote is ("Naren", "Prateek", "Paul"), since 2026-12-02 when a Brain
    *  can hold more than Naren. Absent from a service older than that: read it as Naren. */
   expert?: string;
+  /** 'docs' WHEN THE QUOTE IS FROM JOVEO'S PRODUCT DOCS, not a call (ADR 0020). Then
+   *  `call_filename` and `scenario_key` are empty, `url` is the docs page, and the card must
+   *  say it is documentation -- never present it as what an expert said. */
+  kind?: 'docs';
+  url?: string;
+  /** On a docs citation: the page is release notes, which describe a launch and are not
+   *  updated afterwards. */
+  release_notes?: boolean;
+}
+
+/** One product-docs page an answer drew on (ADR 0020). */
+export interface AskNarenDocRef {
+  label: string;
+  url: string;
+  product?: string;
+  title?: string;
+  release_notes?: boolean;
 }
 
 export interface AskNarenMatch {
@@ -251,6 +268,12 @@ export interface AskNarenAnswer {
    *  says it drew on, filtered server-side to calls it was actually shown. Not verified the
    *  way `quote` is -- one quote per answer is checked, these are the wider material. */
   drawn_from?: { label: string; call_filename: string }[];
+  /** PRESENT ONLY WHEN PRODUCT DOCS WERE SEARCHED (ADR 0020): what the answer rests on,
+   *  decided by the service, not by the answer's prose. 'docs' means no expert call covers
+   *  it, and the card says so. */
+  basis?: 'calls' | 'docs' | 'calls_and_docs';
+  /** The docs pages the answer drew on, the quoted one first (ADR 0020). */
+  docs_used?: AskNarenDocRef[];
   /** PRESENT ONLY ON A CONTRAST (issue #21): the CSM's own reply, which `answer` is a
    *  comparison against. Rendering the comparison without it would be half an answer.
    *

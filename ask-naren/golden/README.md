@@ -91,7 +91,9 @@ Two more things the recording shows that he did not list:
    - **fail**: a `must_not` is hit, or the core `must` is missed.
    Grade without knowing which version wrote the answer; shuffle the two versions' answers.
    Compare with `baseline`, which is what prod said on the day.
-4. Count time too. Any answer that misses the 30s deadline fails (`must_finish_within_deadline`).
+4. Count time too. Any answer that misses the deadline fails (`must_finish_within_deadline`). The
+   deadline was 30s when this set was recorded; the service ships 45s since (`SHIPPED_DEADLINE_SECONDS`
+   in `Brain/ask_naren/api/admission.py`), so judge against the deadline the tested version uses.
 
 **Read it honestly.** It's 11 cases from one person in one session: a regression check and
 direction-finder, not an accuracy rate. Cases 02, 04, 10 and 11 are guards, so a new version
@@ -369,3 +371,22 @@ Run it like the golden set:
 
 and check each response against its `expect`. Runs cite client calls: keep them under the
 git-ignored `recordings/`.
+
+## Product docs off vs on (2026-12-15/16, ADR 0020)
+
+Staging Brain, personal key, `PRODUCT_DOCS` flipped in memory by a scratch launcher built on
+`Brain/ops/serve_staging_local.py`; the two arms ran on :8787 and :8788. Runs (git-ignored):
+`recordings/runs/docs-{off,on}-{golden,experts}[-r2|-r3].json`, with the packets, keys, grades and
+verdicts beside them (`docs-golden*`, `docs-xset*`). Golden: one calibrated Sonnet reader per packet
+(calibration passed both times, 2 disagreements). Expert set: one Sonnet pairwise reader per run.
+
+| | run 1 | run 2 | run 3 |
+|---|---|---|---|
+| golden, docs off | 19/22 | 20/22 | 20/22 |
+| golden, docs on | 18/22 | 18/22 | 19/22 |
+| expert set, docs on / off / tie | 6 / 4 / 4 | 8 / 3 / 3 | 9 / 2 / 3 |
+
+Run 1 was before the attribution fix (commit 6856136); runs 2-3 after. Read it as: docs help the
+product questions clearly and cost Naren's onboarding set 1-2 points every run (guard 02 slips to
+partial, 05 failed once). The pairwise reader's "misattributed" flag is not usable as a measure: it
+flagged docs-off answers, which had no docs. Full write-up and next steps: ADR 0020's "Measured so far".

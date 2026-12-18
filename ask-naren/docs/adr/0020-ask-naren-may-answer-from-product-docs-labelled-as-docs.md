@@ -1,6 +1,6 @@
 # Ask Naren may answer from product docs, labelled as docs
 
-**Status:** decided 2026-12-15. **Not built.** Before production it must be measured on the golden-set cases that need outside documentation (below).
+**Status:** decided 2026-12-15. **Built behind `PRODUCT_DOCS = False`** (`Brain/ops/serve_ask_naren.py`, branch `feat/cortex-docs`). **Not shipped:** measured below, and it does not yet clear the bar on Naren's own set.
 
 Ask Naren's promise has been "an answer grounded in what an expert really said on a call, or a decline". The calls cover what clients happened to raise, and they age: newer products (Tandem, Career Agent, the chatbot's WhatsApp and SMS channels) barely appear, and packaging has changed since many of them were recorded. Naren's own testing asked for Cortex, Joveo's published product documentation, and 5 of the 12 cases in his golden set (03, 06, 07, 09, 12) need documentation his calls do not hold. We now have read-only access to Cortex (979 published pages, chunked and embedded in the same space as the call exchanges).
 
@@ -32,3 +32,27 @@ We decided that **when only the docs answer a question, Ask Naren answers from t
 - **Production needs the chunks where it reads.** Production reads Postgres (RDS with pgvector); the chunks live today in a local SQLite file built by `Brain/ops/chunk_cortex.py`. A daily sync-and-chunk job on EC2 is planned to keep them current; only new or changed chunks cost a model call.
 - **Measure before shipping:** docs off vs on over the golden set, with cases 03, 06, 07, 09 and 12 as the ones that should move, and the rest as guards that must not get worse.
 - **"Ask Naren" now answers beyond Naren's calls.** The name stays; the label is what keeps a docs answer from being read as Naren's advice.
+
+## Measured so far (2026-12-15/16, staging Brain, 3 runs per arm, blind Sonnet readers)
+
+| | docs on | docs off |
+|---|---|---|
+| 14 product questions (Prateek/Paul set), pairwise over 3 runs | **23 better** | 9 better (10 ties) |
+| Naren's golden set (calibrated reader), per run | 18, 18, 19 / 22 | 19, 20, 20 / 22 |
+
+- **Docs win clearly on product questions**: they add facts the calls lack (one-way SMS in the
+  UAE/KSA, WhatsApp template rules, interview integrity checks, calendar sync, no mid-interview
+  language switch).
+- **On Naren's onboarding set docs are 1-2 points lower in every run** (guard case 02 leaned on
+  configuration detail; case 05 failed once). The cases expected to gain (03, 06, 07, 09, 12) did
+  not move: today's calls-only path already passes 06, 07 and 12.
+- **Attribution:** run 1 had one answer crediting documentation to the expert; the writer rule now
+  attributes each point (commit 6856136). The blind reader's misattribution flag proved unreliable
+  (it also flagged docs-off answers), so this is still to be checked by hand (product question X11).
+- **Docs answered nothing the calls could not:** 0 docs-only answers in run 1, 1 in runs 2-3; the
+  writer used docs in almost every answer once they were shown.
+- **Speed:** median 17s vs 16s; nothing past the 45s service deadline.
+
+**Bar to ship:** level on Naren's set, ahead on product questions, no misattribution. Only the
+second is met. Next: read the slips (02, 05, X11), then try gating docs (only when Prateek/Paul are
+consulted, or only when the calls do not answer), and re-run.

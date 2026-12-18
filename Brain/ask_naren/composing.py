@@ -90,6 +90,11 @@ PER_SEARCH_K = 12
 MAX_EXCHANGES = 24
 #: Playbooks attached: the situations the gathered exchanges fall in most often.
 MAX_PLAYBOOKS = 2
+#: Product-docs chunks (ADR 0020), found with the SAME search vectors as the exchanges, so docs
+#: cost no extra embedding call: the nearest few per search, interleaved like the exchanges.
+#: Measured 2026-12-15 on 33 real product questions: 76% had an answering chunk in the top 3.
+PER_SEARCH_DOCS = 3
+MAX_DOC_CHUNKS = 6
 
 #: The writer's second attempt (after a failed quote) starts only with this much of the
 #: request deadline left; a generation over this much material takes most of it.
@@ -173,12 +178,25 @@ def consulted_people(pool) -> list[str]:
     return [experts.name_of(k) for k in experts.in_order(keys)]
 
 
-def _plan_intro(people: list[str]) -> list[str]:
+#: Told to the planner only when product docs are searched (ADR 0020): without it a question
+#: about how a product works reads as "not about client work" when no call covers it.
+_DOCS_INTRO = (" Ask Naren can also answer from Joveo's official product documentation, so a "
+               "question about what a Joveo product does or how to set it up is answerable "
+               "even when no call covers it.")
+
+
+def _plan_intro(people: list[str], docs: bool = False) -> list[str]:
     """What the planner is told it is searching. With only Naren, the exact text it always
     had. With other experts (2026-12-02), whose calls they are and what they cover: their
     calls are largely clients and partners evaluating Joveo's products, so a question about
     how a product works is answerable there -- without this, the planner judged such a
-    question "not about client work" and declined it unsearched."""
+    question "not about client work" and declined it unsearched. With product docs, one
+    sentence more; without them, unchanged."""
+    lines = _plan_intro_calls(people)
+    return [lines[0] + _DOCS_INTRO] if docs else lines
+
+
+def _plan_intro_calls(people: list[str]) -> list[str]:
     if people == ["Naren"]:
         return ['You plan the lookups for "Ask Naren", an internal Joveo tool. A CSM (customer '
                 "success manager) asks about client situations, and Ask Naren answers from "
@@ -201,16 +219,16 @@ def _plan_intro(people: list[str]) -> list[str]:
 
 
 def build_plan_prompt(message: str, turns, people: list[str] | None = None,
-                      loaded: list[str] | None = None) -> str:
+                      loaded: list[str] | None = None, docs: bool = False) -> str:
     """`people` is whom this question is answered from; `loaded` is everyone in the Brain.
     With one person loaded (or `loaded` not given), no `experts` field: the prompt Naren's
-    Brain always had."""
+    Brain always had. `docs` says product docs are searched too (ADR 0020)."""
     people = people or ["Naren"]
     naming = bool(loaded) and len(loaded) > 1
     calls = "Naren's calls" if people == ["Naren"] else "these calls"
     source = ("Naren's real client calls" if people == ["Naren"]
               else f"the real client calls of {_names(people)}")
-    lines = [*_plan_intro(people), ""]
+    lines = [*_plan_intro(people, docs), ""]
     if turns:
         lines += ["The conversation so far, oldest first:", "", threads.render(turns), ""]
     lines += [
@@ -237,7 +255,8 @@ def build_plan_prompt(message: str, turns, people: list[str] | None = None,
         '  "frequency"    -- asks which situations come up most often with clients.',
         '  "clarify"      -- no situation can be identified even with the conversation. '
         "Put one short question back to the CSM in `question`.",
-        '  "out_of_scope" -- clearly not about client work at all.',
+        ('  "out_of_scope" -- clearly not about client work or Joveo\'s products at all.'
+         if docs else '  "out_of_scope" -- clearly not about client work at all.'),
         "",
         "For a situation, write `searches`: 1 to 4 short phrases (5 to 15 words each) "
         "describing what a client would be raising or discussing on a call, in plain "
@@ -341,12 +360,12 @@ def with_message(searches: list[str], message: str) -> list[str]:
 
 
 async def plan(message: str, turns, gateway, people: list[str] | None = None,
-               loaded: list[str] | None = None) -> dict:
+               loaded: list[str] | None = None, docs: bool = False) -> dict:
     """The plan for this message. Never raises: a failed plan is the message searched as is."""
     started = time.perf_counter()
     try:
         payload, meta = await gateway.chat_json(
-            build_plan_prompt(message, turns, people, loaded), model=answering.CHAT_MODEL,
+            build_plan_prompt(message, turns, people, loaded, docs), model=answering.CHAT_MODEL,
             reasoning_effort=PLAN_REASONING_EFFORT, temperature=answering.TEMPERATURE,
             max_tokens=PLAN_MAX_TOKENS, no_cache=True, schema=plan_schema(loaded))
     except Exception as e:                  # noqa: BLE001 -- see the docstring
@@ -363,7 +382,34 @@ async def plan(message: str, turns, gateway, people: list[str] | None = None,
 
 async def gather(searches: list[str], pool: RetrievalPool, *, embed_query,
                  playbook_for=None) -> tuple[list[Match], list[tuple[str, dict]]]:
-    """The exchanges and playbooks the writer will see.
+    """The exchanges and playbooks the writer will see (no product docs): `gather_all`."""
+    matches, playbooks, _docs = await gather_all(searches, pool, embed_query=embed_query,
+                                                 playbook_for=playbook_for)
+    return matches, playbooks
+
+
+def _interleave_docs(docs, vectors, n: int) -> list:
+    """The nearest product-docs chunks per search, interleaved by rank like the exchanges, one
+    copy each. Exact search over a few thousand chunks in memory, so no await is needed."""
+    ranked = [docs.search(vectors[i], k=PER_SEARCH_DOCS) for i in range(n)]
+    seen: set = set()
+    out: list = []
+    for position in range(PER_SEARCH_DOCS):
+        for hits in ranked:
+            if position >= len(hits) or len(out) >= MAX_DOC_CHUNKS:
+                continue
+            key = (hits[position].url, hits[position].text)
+            if key not in seen:
+                seen.add(key)
+                out.append(hits[position])
+    return out
+
+
+async def gather_all(searches: list[str], pool: RetrievalPool, *, embed_query,
+                     playbook_for=None, docs=None
+                     ) -> tuple[list[Match], list[tuple[str, dict]], list]:
+    """The exchanges, playbooks and (with `docs`, ADR 0020) product-docs chunks the writer
+    will see. Docs are searched with the SAME vectors, so they add no embedding call.
 
     Exchanges are INTERLEAVED by rank across searches -- every search's nearest, then every
     search's second -- so a broad question's narrower angles are not crowded out by whichever
@@ -408,12 +454,14 @@ async def gather(searches: list[str], pool: RetrievalPool, *, embed_query,
                 playbooks.append((key, document))
             if len(playbooks) >= MAX_PLAYBOOKS:
                 break
+    doc_hits = _interleave_docs(docs, vectors, len(searches)) if docs is not None else []
     _trace("gather", seconds=time.perf_counter() - started,
            embed_seconds=embedded - started,
            pair_ids=[m.pair.get("pair_id") for m in merged],
            scenarios=dict(Counter(m.pair["scenario_key"] for m in merged).most_common(4)),
-           playbooks=[key for key, _ in playbooks])
-    return merged, playbooks
+           playbooks=[key for key, _ in playbooks],
+           **({"doc_pages": [h.url for h in doc_hits]} if docs is not None else {}))
+    return merged, playbooks, doc_hits
 
 
 # -- write -------------------------------------------------------------------------------
@@ -444,11 +492,53 @@ def _names(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
+def _docs_block(docs) -> list[str]:
+    """Product-docs chunks as the writer sees them (ADR 0020): each with its breadcrumb, which
+    names the product and marks release notes, and the page url it is cited by."""
+    lines = ["", "OFFICIAL PRODUCT DOCS -- Joveo's published documentation: what each product "
+                 "does and how it is set up, as Joveo states it. These are not anyone's words "
+                 "on a call:"]
+    for n, hit in enumerate(docs, 1):
+        dated = (f" (last updated {str(hit.page_updated_at)[:10]})"
+                 if hit.page_kind == "release-notes" and hit.page_updated_at else "")
+        lines += ["", f"  [D{n}] {hit.breadcrumb}{dated}",
+                  *(f"      {line}" for line in hit.text.splitlines() if line.strip()),
+                  f"      (doc: {hit.url})"]
+    return lines
+
+
+#: The writer's rules for product docs, added only when docs were shown (ADR 0020).
+_DOCS_RULES = [
+    # Golden runs 2026-12-15: under "use whichever actually answers the question", docs became
+    # the answer's main source on 17 of 33 of Naren's questions that his calls already answer,
+    # and pulled general answers into setup detail (N1104-02). The docs now complement and
+    # supplement the calls instead of replacing them.
+    "- The calls show how a real client situation was handled; the product docs say what a "
+    "product does and how it is set up. When the calls answer the question, they are the "
+    "answer: use the docs to complement and supplement it -- what the calls leave out, or a "
+    "product fact the calls have out of date -- never to replace it or to take it into more "
+    "detail than the question asks for. When the calls do not answer it, the docs may answer "
+    "it on their own.",
+    "- On what a product does, is called or includes, the docs are current and the calls may "
+    "be older: where they disagree, follow the docs and say so.",
+    # 2026-12-15 a bare "never present a docs passage as said on a call" let 1 of 14 answers
+    # credit docs content to the expert; "say where each point comes from" then fixed that but
+    # made the writer give every source its own point, so Prateek's general platform-fee line
+    # landed in the Craigslist pricing answer (N1104-05) in 6 of 20 replays. This wording asks
+    # for the docs label without the per-source split: 0 of 20, no misattribution (2026-12-16).
+    "- A point from the product docs is Joveo's documentation, never something anyone said "
+    "or does on a call: when you use one, say it comes from Joveo's product documentation.",
+    "- A docs passage marked [Release notes] announces a launch: when you use one, say it is "
+    "from those release notes.",
+]
+
+
 def build_write_prompt(message: str, turns, searches: list[str], pairs: list[dict],
                        playbooks: list[tuple[str, dict]], label_for, *,
-                       reworking: bool = False, carried: int = 0) -> str:
+                       reworking: bool = False, carried: int = 0, docs=()) -> str:
     """The writer's prompt. On a rework, the first `carried` of `pairs` are what the last
-    answer rested on and the rest are what the backup searches found."""
+    answer rested on and the rest are what the backup searches found. `docs` are product-docs
+    chunks (ADR 0020); with none, the prompt is exactly what it was before docs existed."""
     others = other_experts(pairs, playbooks)
     calls_of = "these calls" if others else "Naren's calls"
     lines = [
@@ -461,6 +551,9 @@ def build_write_prompt(message: str, turns, searches: list[str], pairs: list[dic
         lines[0] += (f" Some of the material below comes instead from the client calls of "
                      f"{_names(others)}, also senior people at Joveo; every line says who "
                      f"said it.")
+    if docs:
+        lines[0] += (" You can also answer from Joveo's official product documentation, shown "
+                     "below.")
     if turns:
         lines += ["The conversation so far, oldest first:", "", threads.render(turns), ""]
     lines.append(f"The CSM's message now: {message}")
@@ -512,19 +605,27 @@ def build_write_prompt(message: str, turns, searches: list[str], pairs: list[dic
                 lines += [f"      {_evidence_line(e, label_for, who)}"
                           for e in item.get("evidence") or []]
 
+    if docs:
+        lines += _docs_block(docs)
+
     lines += [
         "",
         "Write the answer to what the CSM actually asked.",
-        ("- Start from the exchanges where someone answers this same question, and build "
-         "the answer on what they said there. Use the rest" if others else
-         "- Start from the exchanges where Naren answers this same question, and build the "
-         "answer on what he said there. Use the rest")
-        + " of the material only for what those "
-        "exchanges leave out, and skip anything on the topic that answers a different "
-        "question.",
+        ("- Start from whatever answers this same question -- an exchange where someone "
+         "answers it, or a docs passage that does -- and build the answer on it. Use the rest "
+         "of the material only for what that leaves out, and skip anything on the topic that "
+         "answers a different question." if docs else
+         ("- Start from the exchanges where someone answers this same question, and build "
+          "the answer on what they said there. Use the rest" if others else
+          "- Start from the exchanges where Naren answers this same question, and build the "
+          "answer on what he said there. Use the rest")
+         + " of the material only for what those "
+         "exchanges leave out, and skip anything on the topic that answers a different "
+         "question."),
+        *(_DOCS_RULES if docs else []),
         ("- Keep the substance of what was said, not just its topic: the reasons given for "
          "why it matters to the client, and any offer, condition or next step committed to. "
-         "Features without the reasons lose what makes these answers work." if others else
+         "Features without the reasons lose what makes these answers work." if others or docs else
          "- Keep the substance of what Naren said, not just its topic: the reasons he gives "
          "for why it matters to the client, and any offer, condition or next step he commits "
          "to. Features without his reasons lose what makes his answers work."),
@@ -533,7 +634,7 @@ def build_write_prompt(message: str, turns, searches: list[str], pairs: list[dic
         "- Answer in the form the question asks for. A question put the way a client would "
         "put it gets an answer the CSM can say to that client, speaking as Joveo. A question "
         f"about handling a situation gets a walkthrough of how "
-        f"{'they handle' if others else 'Naren handles'} it. Fit the "
+        f"{'they handle' if others else 'to handle' if docs else 'Naren handles'} it. Fit the "
         "length to that.",
         f"- Where {calls_of} say different things about the same fact, go with the most "
         "recent call.",
@@ -568,7 +669,8 @@ def build_write_prompt(message: str, turns, searches: list[str], pairs: list[dic
         ('  "quote": a verbatim substring copied from ONE "... replied" or "... said" '
          if others else
          '  "quote": a verbatim substring copied from ONE "Naren replied" or "Naren said" ')
-        + "line above, one or two sentences long: the line that backs the answer's central "
+        + ("line, or from ONE docs passage, above" if docs else "line above")
+        + ", one or two sentences long: the line that backs the answer's central "
         "claim, never an aside, copied exactly -- "
         + ("never from a move's own description, a 'when it comes up', or a "
            "watch-out line" if WRITER_STATES_THE_WHY else
@@ -576,9 +678,12 @@ def build_write_prompt(message: str, turns, searches: list[str], pairs: list[dic
         + (", which are summaries rather than anyone's own words (empty string if declined),"
            if others else
            ", which are summaries rather than his words (empty string if declined),"),
-        '  "cited_call": the call identifier printed beside that quote, copied exactly '
-        "(empty string if declined),",
-        '  "used_calls": the call identifiers of everything you drew on.',
+        ('  "cited_call": the call or doc identifier printed beside that quote, copied exactly '
+         if docs else
+         '  "cited_call": the call identifier printed beside that quote, copied exactly ')
+        + "(empty string if declined),",
+        ('  "used_calls": the call and doc identifiers of everything you drew on.' if docs else
+         '  "used_calls": the call identifiers of everything you drew on.'),
     ]
     return "\n".join(lines)
 
@@ -651,6 +756,30 @@ def _drawn_from(used_calls, shown: set[str], label_for) -> list[dict]:
     return out
 
 
+def _doc_ref(payload: dict) -> dict:
+    """A product-docs page as an answer names it (ADR 0020): labelled as docs, never as a call,
+    with the page url for the link, and release notes flagged."""
+    release = payload.get("page_kind") == "release-notes"
+    return {"label": f"{payload.get('product')} docs: {payload.get('title')}"
+                     + (" (release notes)" if release else ""),
+            "url": payload.get("url"), "product": payload.get("product"),
+            "title": payload.get("title"), "release_notes": release}
+
+
+def _docs_used(used, doc_sources, cited: dict | None) -> list[dict]:
+    """The docs pages the writer says it drew on, kept only where it was shown them, one per
+    page; the page the quote is from comes first."""
+    by_url = {grounding.call_key(s.identifier): s.payload for s in doc_sources}
+    order = ([cited["url"]] if cited else []) + [str(u) for u in (used if isinstance(used, list) else [])]
+    out, seen = [], set()
+    for url in order:
+        payload = by_url.get(grounding.call_key(url))
+        if payload is not None and payload["url"] not in seen:
+            seen.add(payload["url"])
+            out.append(_doc_ref(payload))
+    return out
+
+
 def _seconds_left(time_left) -> float | None:
     """Seconds left of the deadline, or None when there is none.
 
@@ -665,8 +794,9 @@ def _seconds_left(time_left) -> float | None:
 async def write(message: str, turns, searches: list[str], matches: list[Match],
                 playbooks: list[tuple[str, dict]], gateway, *, label_for, time_left=None,
                 carried_pairs: list[dict] = (), reworking: bool = False,
-                people: list[str] | None = None) -> dict:
-    """Write and gate one answer.
+                people: list[str] | None = None, docs=()) -> dict:
+    """Write and gate one answer. `docs` are product-docs chunks (ADR 0020): a third grounding
+    source, cited as docs; with none, nothing here differs from before docs existed.
 
     `matches` is what the searches found. On a rework (`FROM_CONVERSATION`) the writer also
     gets `carried_pairs`, the exchange the last answer rested on, shown first; an exchange
@@ -678,8 +808,11 @@ async def write(message: str, turns, searches: list[str], matches: list[Match],
     carried_ids = {p.get("pair_id") for p in carried}
     pairs = carried + [m.pair for m in matches if m.pair.get("pair_id") not in carried_ids]
     prompt = build_write_prompt(message, turns, searches, pairs, playbooks, label_for,
-                                reworking=reworking, carried=len(carried))
+                                reworking=reworking, carried=len(carried), docs=docs)
     sources, scenario_of = grounding_sources(pairs, playbooks)
+    call_ids = {s.identifier for s in sources}
+    doc_sources = grounding.from_doc_hits(docs)
+    sources = sources + doc_sources
 
     def declined(reason: str) -> dict:
         return answering._decline(reason, matches[0], 1, label_for, people)
@@ -728,7 +861,14 @@ async def write(message: str, turns, searches: list[str], matches: list[Match],
                    cited_call=payload.get("cited_call") or "",
                    actual_call=gate.source.identifier)
         verified = gate.source.payload
-        if any(p is verified for p in pairs):
+        from_doc = verified.get("kind") == "doc"
+        if from_doc:
+            # A docs passage (ADR 0020): cited as the docs page, never as a call. call_filename
+            # and scenario_key are present and empty so a reader of the call shape still works.
+            citation = {"kind": "docs", **_doc_ref(verified), "call_filename": "",
+                        "scenario_key": ""}
+            match = {}
+        elif any(p is verified for p in pairs):
             citation = answering._citation(verified, label_for)
             rank = next((i for i, m in enumerate(matches, 1)
                          if m.pair.get("pair_id") == verified.get("pair_id")), None)
@@ -742,13 +882,25 @@ async def write(message: str, turns, searches: list[str], matches: list[Match],
                         "scenario_key": scenario_of.get(id(verified), ""),
                         "expert": experts.speaker(scenario_of.get(id(verified), ""))}
             match = {}
+        drawn_from = _drawn_from(payload.get("used_calls"), call_ids, label_for)
+        on_docs = {}
+        if docs:
+            # What the answer rests on, decided here and not by the writer's prose, so the page
+            # can label a docs answer reliably (ADR 0020).
+            docs_used = _docs_used(payload.get("used_calls"), doc_sources,
+                                   verified if from_doc else None)
+            drew_calls = not from_doc or bool(drawn_from)
+            drew_docs = from_doc or bool(docs_used)
+            on_docs = {"basis": ("calls_and_docs" if drew_calls and drew_docs
+                                 else "docs" if drew_docs else "calls"),
+                       "docs_used": docs_used}
         return {"outcome": answering.ANSWERED,
                 "answer": payload["answer"].strip(),
                 "quote": payload["quote"].strip(),
                 "citation": citation,
                 **match,
-                "drawn_from": _drawn_from(payload.get("used_calls"),
-                                          {s.identifier for s in sources}, label_for)}
+                "drawn_from": drawn_from,
+                **on_docs}
     return declined(answering.GROUNDING_UNVERIFIED)
 
 
@@ -783,15 +935,16 @@ def _echo(response: dict, message: str, the_plan: dict, *, searched: bool = True
 
 async def respond(message: str, turns, pool: RetrievalPool, gateway, *, embed_query,
                   label_for=citations.resolve_label, playbook_for=None, scenarios_for=None,
-                  time_left=None) -> dict:
-    """Answer one message by planning, gathering and writing. `turns` is already trimmed."""
+                  time_left=None, docs=None) -> dict:
+    """Answer one message by planning, gathering and writing. `turns` is already trimmed.
+    `docs` is the product-docs index (ADR 0020) or None, which is exactly the path before docs."""
     token = _REQUEST_ID.set(uuid.uuid4().hex[:8])
     started = time.perf_counter()
     _trace("start", turns=len(turns), message_chars=len(message))
     try:
         result = await _respond(message, turns, pool, gateway, embed_query=embed_query,
                                 label_for=label_for, playbook_for=playbook_for,
-                                scenarios_for=scenarios_for, time_left=time_left)
+                                scenarios_for=scenarios_for, time_left=time_left, docs=docs)
         _trace("done", seconds=time.perf_counter() - started, outcome=result.get("outcome"),
                reason=result.get("reason"), plan_kind=(result.get("intake") or {}).get("plan_kind"),
                cited_pair=(result.get("citation") or {}).get("pair_id"))
@@ -801,20 +954,21 @@ async def respond(message: str, turns, pool: RetrievalPool, gateway, *, embed_qu
 
 
 async def _respond(message: str, turns, pool: RetrievalPool, gateway, *, embed_query,
-                   label_for, playbook_for, scenarios_for, time_left) -> dict:
-    the_plan = await plan(message, turns, gateway, consulted_people(pool), loaded_people(pool))
+                   label_for, playbook_for, scenarios_for, time_left, docs=None) -> dict:
+    the_plan = await plan(message, turns, gateway, consulted_people(pool), loaded_people(pool),
+                          docs=docs is not None)
     named = named_in_question(the_plan, pool, message)
     if named is None:
         return await _after_plan(message, turns, pool, gateway, the_plan,
                                  embed_query=embed_query, label_for=label_for,
                                  playbook_for=playbook_for, scenarios_for=scenarios_for,
-                                 time_left=time_left)
+                                 time_left=time_left, docs=docs)
     with experts.consulting(named):
         try:
             result = await _after_plan(message, turns, pool, gateway, the_plan,
                                        embed_query=embed_query, label_for=label_for,
                                        playbook_for=playbook_for, scenarios_for=scenarios_for,
-                                       time_left=time_left)
+                                       time_left=time_left, docs=docs)
             if result.get("reason") == answering.NO_CLOSE_MATCH:
                 # The writer found nothing in the named people's calls. Naming them overrode
                 # the ticks, so say so -- otherwise the CSM is left at a dead end.
@@ -827,7 +981,8 @@ async def _respond(message: str, turns, pool: RetrievalPool, gateway, *, embed_q
 
 
 async def _after_plan(message: str, turns, pool: RetrievalPool, gateway, the_plan: dict, *,
-                      embed_query, label_for, playbook_for, scenarios_for, time_left) -> dict:
+                      embed_query, label_for, playbook_for, scenarios_for, time_left,
+                      docs=None) -> dict:
     """Everything after the plan, under whichever consult choice applies to this question."""
     people = consulted_people(pool)
     kind = the_plan["kind"]
@@ -846,10 +1001,12 @@ async def _after_plan(message: str, turns, pool: RetrievalPool, gateway, the_pla
         return _echo({"outcome": answering.CLARIFY,
                       "question": the_plan["reply"] or conversation_fallback(people),
                       "conversational": True}, message, the_plan, searched=False)
-    if kind == OUT_OF_SCOPE and people == ["Naren"]:
+    if kind == OUT_OF_SCOPE and people == ["Naren"] and docs is None:
         return _echo(answering.out_of_scope_decline(loaded_people(pool), people), message,
                      the_plan)
     if kind == OUT_OF_SCOPE:
+        # Also when product docs are searched (ADR 0020): a product question is exactly what
+        # a planner can misjudge as "not about client work".
         # SEARCHED BEFORE DECLINING when anyone but Naren is consulted (2026-12-03). Their
         # calls are largely about Joveo's products, so "not about client work" is the call a
         # planner most often gets wrong there, and a wrong decline is a dead end while a
@@ -865,16 +1022,16 @@ async def _after_plan(message: str, turns, pool: RetrievalPool, gateway, the_pla
             # names no situation.
             the_plan = {**the_plan, "searches": (the_plan["searches"]
                                                  or fallback_plan(message)["searches"])}
-            matches, found_playbooks = await gather(the_plan["searches"], pool,
-                                                    embed_query=embed_query,
-                                                    playbook_for=playbook_for)
+            matches, found_playbooks, doc_hits = await gather_all(
+                the_plan["searches"], pool, embed_query=embed_query,
+                playbook_for=playbook_for, docs=docs)
             shown = {key for key, _ in carried_playbooks}
             playbooks = carried_playbooks + [(k, d) for k, d in found_playbooks
                                              if k not in shown]
             written = await write(message, turns, the_plan["searches"], matches, playbooks,
                                   gateway, label_for=label_for, time_left=time_left,
                                   carried_pairs=carried_pairs, reworking=True,
-                                  people=people)
+                                  people=people, docs=doc_hits)
             return _echo(written, message, the_plan, carried=True)
         # Nothing to rework -- no earlier answer, or one that rested on nothing still
         # available. Search instead, on the planner's backup searches if it wrote any.
@@ -891,8 +1048,10 @@ async def _after_plan(message: str, turns, pool: RetrievalPool, gateway, the_pla
         # the message as written rather than asking the same thing twice.
         the_plan = fallback_plan(message)
 
-    matches, playbooks = await gather(the_plan["searches"], pool,
-                                      embed_query=embed_query, playbook_for=playbook_for)
+    matches, playbooks, doc_hits = await gather_all(
+        the_plan["searches"], pool, embed_query=embed_query, playbook_for=playbook_for,
+        docs=docs)
     written = await write(message, turns, the_plan["searches"], matches, playbooks,
-                          gateway, label_for=label_for, time_left=time_left, people=people)
+                          gateway, label_for=label_for, time_left=time_left, people=people,
+                          docs=doc_hits)
     return _echo(written, message, the_plan)

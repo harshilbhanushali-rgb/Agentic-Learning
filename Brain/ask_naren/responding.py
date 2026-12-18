@@ -137,7 +137,7 @@ async def respond(message: str, pool: RetrievalPool, gateway, *, embed_query, th
                   search_from_conversation: bool = False,
                   answer_sees_conversation: bool = False,
                   wide_retry: bool = False, time_left=None,
-                  compose: bool = False) -> dict:
+                  compose: bool = False, docs=None) -> dict:
     """Answer one message, ask the CSM something, or decline.
 
     `message` is what the CSM typed, framing and all. What reaches RETRIEVAL is intake's
@@ -188,7 +188,8 @@ async def respond(message: str, pool: RetrievalPool, gateway, *, embed_query, th
         # router, its per-intent paths and their switches. Off, nothing here changes.
         return await composing.respond(
             message, turns, pool, gateway, embed_query=embed_query, label_for=label_for,
-            playbook_for=playbook_for, scenarios_for=scenarios_for, time_left=time_left)
+            playbook_for=playbook_for, scenarios_for=scenarios_for, time_left=time_left,
+            docs=docs)
 
     # Whose calls these are (B5, 2026-12-03): passed only when not Naren alone, so a
     # classifier written before experts existed still works and his prompt is unchanged.

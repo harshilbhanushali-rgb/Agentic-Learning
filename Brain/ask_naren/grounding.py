@@ -86,6 +86,22 @@ def from_playbook_evidence(entries: list[dict]) -> list[GroundingSource]:
             if (e.get("quote") or "").strip() and (e.get("call") or "").strip()]
 
 
+def from_doc_hits(hits) -> list[GroundingSource]:
+    """The third source (ADR 0020): product-docs chunks the prompt showed.
+
+    The identifier is the page url -- what the writer is shown beside each docs passage and
+    copies into `cited_call`. Chunks of one page share it, which `check` already handles (it
+    breaks ties by which source's TEXT the quote verifies against). The payload marks itself
+    `kind: "doc"` so the caller can tell a docs citation from a call one; the gate never looks.
+    """
+    return [GroundingSource(identifier=h.url, text=h.text,
+                            payload={"kind": "doc", "url": h.url, "title": h.title,
+                                     "product": h.product_name or h.project,
+                                     "section": h.section, "page_kind": h.page_kind,
+                                     "page_updated_at": h.page_updated_at})
+            for h in hits if (h.text or "").strip() and (h.url or "").strip()]
+
+
 @dataclass(frozen=True)
 class GateResult:
     passed: bool
@@ -110,8 +126,8 @@ def call_key(name: str | None) -> str:
     playbook evidence records `call` WITHOUT it, and the writer -- shown both -- names
     evidence calls with the extension (3 of 18 tries, 2026-11-06). That is the right call
     named in the other spelling, not a citation slip."""
-    norm = _norm(name)
-    return norm[:-4] if norm.endswith(".txt") else norm
+    norm = _norm(name).rstrip("/")  # a docs page url cited with a trailing slash (ADR 0020);
+    return norm[:-4] if norm.endswith(".txt") else norm  # call filenames never end in "/"
 
 
 def explain_failure(model_json: dict, sources: list[GroundingSource]) -> dict:

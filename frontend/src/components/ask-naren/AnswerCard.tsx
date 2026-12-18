@@ -1,4 +1,4 @@
-import type { AskNarenAnswer } from '@/types';
+import type { AskNarenAnswer, AskNarenDocRef } from '@/types';
 
 import { scenarioLabel, speakerOf } from '@/lib/thread';
 
@@ -13,6 +13,31 @@ function Inline({ text }: { text: string }) {
       )}
     </>
   );
+}
+
+/** A docs url as a link target only when it is plainly http(s): the url comes from a service
+ *  response, and an href must never be able to carry a script. */
+function safeHref(url: string | undefined): string | undefined {
+  return url && /^https?:\/\//i.test(url) ? url : undefined;
+}
+
+function DocLink({ doc }: { doc: { label: string; url?: string } }) {
+  const href = safeHref(doc.url);
+  return href ? (
+    <a href={href} target="_blank" rel="noopener noreferrer"
+       className="break-all font-medium text-primary underline underline-offset-2">
+      {doc.label}
+    </a>
+  ) : (
+    <span className="break-all font-medium text-ink">{doc.label}</span>
+  );
+}
+
+/** Where a docs-quoted answer comes from (ADR 0020), said plainly: documentation, never an
+ *  expert's words, and release notes named as such. */
+function docsCaption(result: AskNarenAnswer): string {
+  const where = result.citation.release_notes ? "From Joveo's release notes" : "From Joveo's product docs";
+  return result.basis === 'docs' ? `${where} — no expert call covers this` : where;
 }
 
 /** The answer as headings, lists and paragraphs (`answerBlocks`), all rendered as escaped text. */
@@ -80,6 +105,11 @@ function AnswerBody({ text }: { text: string }) {
  * strength of one retrieved exchange.
  */
 export function AnswerCard({ result }: { result: AskNarenAnswer }) {
+  const fromDocs = result.citation.kind === 'docs';
+  // Docs pages beyond the one quoted (or, on a call-quoted answer, every docs page used).
+  const otherDocs: AskNarenDocRef[] = (result.docs_used ?? []).filter(
+    (d) => !fromDocs || d.url !== result.citation.url,
+  );
   return (
     // CHAT LAYOUT (2026-11-10, Vignesh: "close to Claude"): the answer is plain text, not a
     // card. The quote stays on the page, in its own box, for the reason above.
@@ -95,22 +125,43 @@ export function AnswerCard({ result }: { result: AskNarenAnswer }) {
 
       <figure className="flex flex-col gap-2 rounded-[14px] border border-line bg-surface px-[18px] py-3.5">
         <figcaption className="text-[13px] font-semibold text-primary">
-          What {result.citation.expert ?? speakerOf(result.citation.scenario_key)} said on the call
+          {fromDocs
+            ? docsCaption(result)
+            : `What ${result.citation.expert ?? speakerOf(result.citation.scenario_key)} said on the call`}
         </figcaption>
         <blockquote className="text-[14.5px] leading-relaxed text-ink">
           &ldquo;{result.quote}&rdquo;
         </blockquote>
         <dl className="flex flex-col gap-1 text-[12.5px] leading-relaxed text-ink-2">
-          <div className="flex flex-wrap gap-x-1.5">
-            <dt>Topic:</dt>
-            <dd className="font-medium text-ink">{scenarioLabel(result.citation.scenario_key)}</dd>
-          </div>
-          <div className="flex flex-wrap gap-x-1.5">
-            <dt>Call:</dt>
-            {/* Raw filename for now. Issue #4 resolves `label` to an account and a date; this
-                renders whatever the service put in `label`, so that lands with no change here. */}
-            <dd className="break-all font-medium text-ink">{result.citation.label}</dd>
-          </div>
+          {fromDocs ? (
+            <div className="flex flex-wrap gap-x-1.5">
+              <dt>Page:</dt>
+              <dd><DocLink doc={result.citation} /></dd>
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap gap-x-1.5">
+                <dt>Topic:</dt>
+                <dd className="font-medium text-ink">{scenarioLabel(result.citation.scenario_key)}</dd>
+              </div>
+              <div className="flex flex-wrap gap-x-1.5">
+                <dt>Call:</dt>
+                {/* Raw filename for now. Issue #4 resolves `label` to an account and a date; this
+                    renders whatever the service put in `label`, so that lands with no change here. */}
+                <dd className="break-all font-medium text-ink">{result.citation.label}</dd>
+              </div>
+            </>
+          )}
+          {otherDocs.length > 0 && (
+            <div className="flex flex-wrap gap-x-1.5">
+              <dt>{fromDocs ? 'Also from the product docs:' : 'From the product docs:'}</dt>
+              <dd className="flex flex-wrap gap-x-1.5">
+                {otherDocs.map((doc, i) => (
+                  <span key={doc.url}>{i > 0 && '· '}<DocLink doc={doc} /></span>
+                ))}
+              </dd>
+            </div>
+          )}
           {result.drawn_from && result.drawn_from.length > 1 && (
             <div className="flex flex-wrap gap-x-1.5">
               <dt>Drawn from {result.drawn_from.length} calls:</dt>
