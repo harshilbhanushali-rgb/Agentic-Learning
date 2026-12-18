@@ -9,6 +9,9 @@ background, reported by GET /admin/setup:
            pgvector (staging). Proves each login can and cannot do what it should.
   logins   users, threads, turns and feedback from the current sign-in database (Neon).
            Run at cutover with the web app stopped, so nothing written mid-copy is lost.
+  docs     (2026-12-18) product docs: migration 0004 and Brain's grants, then brain.cortex_chunks
+           copied from the Brain source (staging) into a target that already holds a Brain and
+           has none yet. ADDITIVE; refused if anything but 0004 is pending.
   experts  (2026-12-02) every expert other than Naren -- their calls, topics, exchanges,
            trigger vectors, playbooks and brain_meta rows -- from the Brain source (staging)
            into a target that ALREADY holds the same Naren Brain. ADDITIVE: the one step that
@@ -65,7 +68,7 @@ SECRET_ENVS = (TOKEN_ENV, *TARGET_ENVS, "RDS_PASSWORD", "ASK_NAREN_SETUP_BRAIN_F
                "ASK_NAREN_SETUP_LOGINS_FROM", SERVICE_PASSWORD_ENV, APP_PASSWORD_ENV)
 MIN_TOKEN_CHARS = 32
 MIN_PASSWORD_CHARS = 16
-STEPS = ("brain", "logins", "experts")
+STEPS = ("brain", "logins", "experts", "docs")
 #: What ask_naren_service reads (grants.sql). A Brain source missing any of these is refused.
 SERVICE_TABLES = ("scenarios", "kb_pairs", "calls", "playbooks", "brain_meta", "trigger_vectors")
 #: What the web app's sign-in needs. A copy that would leave any of these empty is refused:
@@ -497,7 +500,84 @@ def run_experts(log) -> dict:
     return {"experts": keys, "copied": counts}
 
 
-RUNNERS = {"brain": run_brain, "logins": run_logins, "experts": run_experts}
+#: The one migration the docs step may apply. Anything else pending means the target is not the
+#: migrated production database this step was written for.
+DOCS_MIGRATION = "brain/0004_cortex_chunks.sql"
+
+
+def require_only_docs_pending(pending: list[str]) -> None:
+    others = [name for name in pending if name != DOCS_MIGRATION]
+    if others:
+        raise CopyRefused(f"migrations other than {DOCS_MIGRATION} are pending on the target: "
+                          f"{others} -- the docs step applies only its own")
+
+
+#: Every chunk, in one string per side: its key and its stored `embedding_sha256`. Equal on both
+#: sides means the same chunks, each carrying the same embedding hash -- a copied column, not
+#: recomputed from the vector that landed; the binary COPY between equal pgvector versions is
+#: what keeps the vectors themselves intact.
+_DOCS_FINGERPRINT = ("select count(*), md5(coalesce(string_agg(chunk_key || ':' || embedding_sha256, "
+                     "',' order by chunk_key), '')) from brain.cortex_chunks")
+
+
+def run_docs(log) -> dict:
+    """Product docs (ADR 0020, 2026-12-18) into a database that ALREADY holds a Brain: migration
+    0004 and Brain's grants, then every row of brain.cortex_chunks copied from the Brain source
+    (staging, where ops/load_cortex_pgvector.py loads them). ADDITIVE, like `experts`: refused
+    unless the target's cortex_chunks is empty -- once filled, the daily load keeps it current,
+    and this step never replaces it. The service reads the table only with PRODUCT_DOCS on, so
+    the copy can run while it serves."""
+    import psycopg
+    from ask_naren.db.migrate import migrate_database
+    from ask_naren.db import MIGRATIONS
+
+    target = target_url()
+    source = _env("ASK_NAREN_SETUP_BRAIN_FROM")
+    if _same_database(source, target):
+        raise CopyRefused("the Brain source and the target are the same database")
+    log(f"[docs] from {redacted(source)} into {redacted(target)}")
+
+    with psycopg.connect(connection_url(target), autocommit=True, connect_timeout=15) as admin:
+        if admin.execute("select to_regclass('brain.kb_pairs')").fetchone()[0] is None:
+            raise CopyRefused("the target holds no Brain -- run the brain step instead")
+    # Brain's track only, and Brain's grants only: the web app's roles and grants are not this
+    # step's to touch.
+    trees, grants = [("brain", MIGRATIONS)], [GRANTS]
+    require_only_docs_pending(migrate_database(target, trees, grants, dry_run=True, log=log))
+    migrate_database(target, trees, grants, log=log)
+
+    with psycopg.connect(connection_url(source), connect_timeout=30) as src, \
+         psycopg.connect(connection_url(target), autocommit=True, connect_timeout=30) as dst:
+        src.execute("set transaction isolation level repeatable read read only")
+        src.execute("set statement_timeout = '15min'")
+        if "cortex_chunks" not in tables_copy.readable_tables(src, "brain"):
+            raise CopyRefused("the Brain source cannot read brain.cortex_chunks -- apply 0004 "
+                              "and grants.sql there, then ops/load_cortex_pgvector.py")
+        src_n, src_fp = src.execute(_DOCS_FINGERPRINT).fetchone()
+        if not src_n:
+            raise CopyRefused("brain.cortex_chunks on the source is empty -- load it first "
+                              "(ops/load_cortex_pgvector.py)")
+        same_pgvector = (src.execute("select extversion from pg_extension where extname = 'vector'")
+                         .fetchone() == dst.execute("select extversion from pg_extension "
+                                                    "where extname = 'vector'").fetchone())
+        with dst.transaction():
+            there = dst.execute("select count(*) from brain.cortex_chunks").fetchone()[0]
+            if there:
+                raise CopyRefused(f"brain.cortex_chunks on the target already holds {there} "
+                                  f"chunks -- this step only fills an empty one")
+            from psycopg import sql
+            n = _copy_rows(src, dst, "cortex_chunks", sql.SQL("true"), binary=same_pgvector)
+            dst_n, dst_fp = dst.execute(_DOCS_FINGERPRINT).fetchone()
+            if (dst_n, dst_fp) != (src_n, src_fp):
+                raise CopyRefused(f"the copy does not match the source ({src_n} chunks there, "
+                                  f"{dst_n} here, fingerprints {'equal' if dst_fp == src_fp else 'differ'})"
+                                  f" -- ROLLED BACK")
+        src.rollback()
+    log(f"[docs] done: {n} chunks. Turn PRODUCT_DOCS on and redeploy to serve them.")
+    return {"copied": {"cortex_chunks": n}}
+
+
+RUNNERS = {"brain": run_brain, "logins": run_logins, "experts": run_experts, "docs": run_docs}
 
 
 # ---------------------------------------------------------------------------------------

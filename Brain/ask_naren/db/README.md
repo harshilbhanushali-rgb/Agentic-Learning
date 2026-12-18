@@ -147,6 +147,34 @@ the whole copy); the rows are then copied in one transaction that is rolled back
 differs from the source or Naren's fingerprint moves. Unlike `brain`, it runs while Ask Naren
 is serving: it only inserts rows the running service does not know about until it restarts.
 
+## Product docs into production: POST /admin/setup/docs (2026-12-18)
+
+The same route, for a production Brain that already exists. It applies migration `0004` and
+Brain's `grants.sql`, then copies every row of `brain.cortex_chunks` from the Brain source into
+production (ADR 0020). It needs no new settings: `ASK_NAREN_SETUP_TOKEN` and
+`ASK_NAREN_SETUP_BRAIN_FROM` (staging's `ask_naren_service`), as for `experts`.
+
+1. **Load staging first**, from a laptop: `python -m ask_naren.db.migrate` (0004 and grants),
+   then `python ops/load_cortex_pgvector.py --apply`. Done on 2026-12-18: 4,027 chunks.
+2. **Turn on only this step** in the deployment's `serve_ask_naren.py`:
+   `setup=SetupJobs.from_env(steps=("docs",))`, with `PRODUCT_DOCS = False`.
+3. **Run it**, then follow it as before:
+
+   ```bash
+   curl -X POST -H "Authorization: Bearer $TOKEN" https://<ask-naren>/admin/setup/docs
+   curl -H "Authorization: Bearer $TOKEN" https://<ask-naren>/admin/setup   # until status != running
+   ```
+
+4. **Turn `PRODUCT_DOCS` on and setup off**, redeploy, and check `GET /experts` says
+   `docs: true`.
+
+It refuses, before writing anything, if the target holds no Brain, if any migration but `0004` is
+pending, or if `cortex_chunks` there already holds a row (once filled, the daily load keeps it
+current). The copy is one transaction, rolled back unless the count and a checksum of every
+chunk's key and embedding hash equal the source's. It runs while Ask Naren is serving: the
+service reads the table only with `PRODUCT_DOCS` on. Rehearsed 2026-12-18 on a throwaway
+database on staging: 4,027 copied and matched, a second run refused.
+
 ## Connecting
 
 RDS certificates are signed by Amazon's own authorities, which default trust stores lack.
