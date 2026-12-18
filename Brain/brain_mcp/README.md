@@ -22,11 +22,19 @@ itself over stdio when it needs it.
 | `get_call_context` | The conversation around one exchange, from the full transcript |
 | `suggest_courses` | OPTIONAL catalogue from `Brain/buckets.yaml` (local-only, see below); offered only when someone is unsure |
 | `run_readonly_sql` | One SELECT, for exploring only |
+| `search_docs` | Joveo's published product docs (Cortex) by meaning, filtered by product and page kind; each hit has its page url to cite, and release-notes hits say `release_notes: true` with the page's date |
+| `list_doc_products` | Every product in the docs, with its chunk count in all and by page kind |
 
 Every tool except `run_readonly_sql` works only on coachable situations with a live playbook
 (120 as of 2026-12-04) and refuses anything else: sink topics and old playbooks never reach a
 course. `run_readonly_sql` can see the whole `brain` schema, which is why it is for exploring
 only.
+
+The docs tools read the local SQLite store that `ops/chunk_cortex.py` builds
+(`Brain/cortex_kb/chunks.db`, git-ignored; `CORTEX_CHUNKS_DB` points elsewhere). They need no
+database login, only the personal gateway key (one embedding per search, in the same space as
+the exchanges). Docs are Joveo's own published pages, so they are **not** name-masked. Without
+the store, the two tools say how to build it and every other tool works as before.
 
 Read-only, three ways: the login (`ask_naren_service`), a refusal of any login that could
 write (checked on every connection), and read-only sessions. The SQL tool takes one SELECT
@@ -40,6 +48,7 @@ and runs it on a throwaway connection, so nothing it sets can outlive the call.
    server refuses the shared key: a second process on it breaks production's per-key budget
    (ADR 0010). Without it, use `search_mode="words"`.
 3. Transcripts (`recordings*/`, `csm_recordings/`) on disk, for `get_call_context` and masking.
+   For the docs tools, the docs store: `python ops/sync_cortex.py` then `python ops/chunk_cortex.py`.
 4. Register it with Claude Code (local scope, so the path stays out of the shared settings):
 
    ```bash
@@ -90,5 +99,5 @@ The first build reads every transcript once (about 30 s) and caches what it lear
 ## Tests
 
 ```bash
-cd Brain && ../.venv/bin/python -m pytest tests/test_brain_mcp_masking.py tests/test_buckets.py -q
+cd Brain && ../.venv/bin/python -m pytest tests/test_brain_mcp_masking.py tests/test_brain_mcp_docs.py tests/test_buckets.py -q
 ```

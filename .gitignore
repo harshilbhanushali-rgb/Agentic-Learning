@@ -33,6 +33,12 @@ Brain/recordings_pull_keep/
 Brain/recordings_excluded_interviews/
 # Prateek's, Paul's and any later expert's calls (client conversations; repo is PUBLIC)
 Brain/recordings_experts
+# Expert email threads pulled from Prompter: real client emails, names unmasked. Never commit.
+Brain/prompter_emails/
+# Local mirror of Cortex product docs (ops/sync_cortex.py). Rebuildable with one full sync.
+Brain/cortex_kb/
+# The Cortex Knowledge API guide describes an internal Joveo API: kept local, out of this public repo.
+ask-naren/docs/cortex-knowledge-api.md
 
 # --- Rebuildable local caches (hundreds of MB) ---
 embed_cache.db

@@ -1,5 +1,6 @@
 """Everything the Brain MCP reads: the Brain database (read-only), transcripts, the
-suggested-courses file, and the embedder for meaning search.
+suggested-courses file, and the embedder for meaning search. (Product docs are read by
+shared/cortex_search.py from the local SQLite store; see server.py's search_docs.)
 
 READ-ONLY, THREE TIMES OVER. The login is `ask_naren_service` (SELECT on seven Brain tables,
 default_transaction_read_only on, 30s statement timeout -- ask_naren/db/grants.sql); this
@@ -58,7 +59,6 @@ class Brain:
             raise NotAllowed("BRAIN_MCP_DATABASE_URL is not set in Brain/.env -- the read-only "
                              "ask_naren_service URL of the staging RDS Brain goes there")
         self._conn: psycopg.Connection | None = None
-        self._embedder = None
 
     # -- database -------------------------------------------------------------------------
 
@@ -217,17 +217,26 @@ class Brain:
                           (pair_id,))
         return found[0] if found else None
 
-    # -- meaning search's embedder --------------------------------------------------------
+
+# -- meaning search's embedder ------------------------------------------------------------
+
+class Embedder:
+    """Query vectors for meaning search (exchanges and product docs alike: one embedding
+    space, gemini-embedding-2 @ 3072), on the PERSONAL gateway key and never the shared one.
+
+    The gateway's budget (8 requests in flight) belongs to the KEY, and each process keeps
+    its own limiter -- so a second process on the shared key breaks production's budget
+    invisibly (CLAUDE.md; ADR 0010). This MCP is such a process, so it refuses the shared key
+    outright rather than trusting itself to be light. It needs no database, so docs search
+    works without BRAIN_MCP_DATABASE_URL."""
+
+    def __init__(self, brain_dir: Path = BRAIN_DIR):
+        self._dir = brain_dir
+        self._client = None
 
     def embed(self, text: str) -> list[float]:
-        """One query vector, on the PERSONAL gateway key and never the shared one.
-
-        The gateway's budget (8 requests in flight) belongs to the KEY, and each process
-        keeps its own limiter -- so a second process on the shared key breaks production's
-        budget invisibly (CLAUDE.md; ADR 0010). This MCP is such a process, so it refuses the
-        shared key outright rather than trusting itself to be light."""
-        if self._embedder is None:
-            personal = (dotenv_values(BRAIN_DIR / ".env.personal").get("LLM_GATEWAY_KEY")
+        if self._client is None:
+            personal = (dotenv_values(self._dir / ".env.personal").get("LLM_GATEWAY_KEY")
                         or "").strip()
             if not personal:
                 raise NotAllowed("meaning search needs your personal gateway key as "
@@ -235,7 +244,7 @@ class Brain:
                                  "'words' meanwhile")
             # The shared key can reach this process two ways -- Brain/.env and the shell's
             # environment -- and the personal key must be neither.
-            shared = {(dotenv_values(BRAIN_DIR / ".env").get("LLM_GATEWAY_KEY") or "").strip(),
+            shared = {(dotenv_values(self._dir / ".env").get("LLM_GATEWAY_KEY") or "").strip(),
                       (os.environ.get("LLM_GATEWAY_KEY") or "").strip()} - {""}
             if personal in shared:
                 raise NotAllowed("Brain/.env.personal holds the SHARED gateway key; meaning "
@@ -243,8 +252,8 @@ class Brain:
             import sys
             sys.path.insert(0, str(BRAIN_DIR))
             from shared.gateway import GatewayClient
-            self._embedder = GatewayClient(api_key=personal)
-        return self._embedder.embed_one(text)
+            self._client = GatewayClient(api_key=personal)
+        return self._client.embed_one(text)
 
 
 # -- transcripts ----------------------------------------------------------------------------
