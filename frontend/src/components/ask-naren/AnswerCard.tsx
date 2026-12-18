@@ -1,4 +1,4 @@
-import type { AskNarenAnswer, AskNarenDocRef } from '@/types';
+import type { AskNarenAnswer, AskNarenDocRef, AskNarenOlderCall } from '@/types';
 
 import { scenarioLabel, speakerOf } from '@/lib/thread';
 
@@ -31,6 +31,20 @@ function DocLink({ doc }: { doc: { label: string; url?: string } }) {
   ) : (
     <span className="break-all font-medium text-ink">{doc.label}</span>
   );
+}
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+  'September', 'October', 'November', 'December'];
+
+/** The card's note when an answer used older AI-product calls: the oldest dated one by month,
+ *  or plainly "an older call" when none carries a date. The service decides which calls count. */
+export function olderCallNote(calls: AskNarenOlderCall[] | undefined): string | null {
+  if (!calls || calls.length === 0) return null;
+  const dated = calls.map((c) => c.date).filter((d): d is string => !!d && /^\d{4}-\d{2}/.test(d)).sort();
+  const when = dated.length
+    ? `a call from ${MONTHS[Number(dated[0].slice(5, 7)) - 1]} ${dated[0].slice(0, 4)}`
+    : 'an older call';
+  return `Uses ${when}. Product details may have changed since, so check before sharing.`;
 }
 
 /** Where a docs-quoted answer comes from (ADR 0020), said plainly: documentation, never an
@@ -172,6 +186,12 @@ export function AnswerCard({ result }: { result: AskNarenAnswer }) {
           )}
         </dl>
       </figure>
+
+      {olderCallNote(result.older_calls) && (
+        <p role="note" className="text-[12.5px] leading-relaxed text-ink-2">
+          {olderCallNote(result.older_calls)}
+        </p>
+      )}
     </article>
   );
 }

@@ -28,6 +28,7 @@ never worse off than before this module existed.
 """
 from __future__ import annotations
 
+import datetime
 import json
 import re
 from pathlib import Path
@@ -79,6 +80,21 @@ def format_date(yyyymmdd: str) -> str | None:
     if not (1 <= month <= 12 and 1 <= day <= 31 and 2000 <= year <= 2100):
         return None
     return f"{day} {_MONTHS[month - 1]} {year}"
+
+
+def call_date(call_filename: str) -> datetime.date | None:
+    """The call's date, from the filename's own YYYYMMDD prefix only (as labels are); None for
+    an undated filename -- an opaque UUID name says nothing about when the call happened."""
+    stem = (call_filename or "").strip()
+    stem = stem[:-4] if stem.lower().endswith(".txt") else stem
+    dated = _DATED.match(stem) or _DATED_NO_HASH.match(stem)
+    if not dated or format_date(dated.group("date")) is None:
+        return None
+    d = dated.group("date")
+    try:
+        return datetime.date(int(d[0:4]), int(d[4:6]), int(d[6:8]))
+    except ValueError:
+        return None
 
 
 def account_from_domain(domain: str) -> str | None:

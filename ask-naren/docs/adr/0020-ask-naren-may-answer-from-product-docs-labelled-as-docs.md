@@ -29,7 +29,8 @@ We decided that **when only the docs answer a question, Ask Naren answers from t
 ## Consequences
 
 - **The response contract changes.** An answer needs to say what it rests on (expert call, docs page, or both), and the page must show the docs label and link. The `AskNaren*` types in `frontend/src/types.ts` mirror the service contract exactly, so both move together.
-- **Production needs the chunks where it reads.** Production reads Postgres (RDS with pgvector); the chunks live today in a local SQLite file built by `Brain/ops/chunk_cortex.py`. A daily sync-and-chunk job on EC2 is planned to keep them current; only new or changed chunks cost a model call.
+- **Production needs the chunks where it reads.** Production reads Postgres (RDS with pgvector); the chunks live today in a local SQLite file built by `Brain/ops/chunk_cortex.py`. A daily sync-and-chunk job on EC2 is planned to keep them current; only new or changed chunks cost a model call. The service reads `brain.cortex_chunks` once at startup when the Brain database has it, and searches in memory as it does the SQLite file (2026-12-18). So a day's new chunks reach answers at the next restart.
+- **The CSM can turn docs off per question** (2026-12-18). A "Product docs" chip after the people chips is shown only when `GET /experts` reports `docs: true`. It is on by default and remembered per browser. Off sends `docs: false`, and that question is answered exactly as on a service without docs. Design: https://claude.ai/artifact/Rj4WE7czKwfqYLekwswzRq.
 - **Measure before shipping:** docs off vs on over the golden set, with cases 03, 06, 07, 09 and 12 as the ones that should move, and the rest as guards that must not get worse.
 - **"Ask Naren" now answers beyond Naren's calls.** The name stays; the label is what keeps a docs answer from being read as Naren's advice.
 

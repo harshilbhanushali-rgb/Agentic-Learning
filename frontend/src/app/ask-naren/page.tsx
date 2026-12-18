@@ -16,16 +16,18 @@ import { summaryJson } from '@/lib/thread';
  * `error.tsx` beside this file says so in the tool's own words (#40).
  *
  * Who is loaded in the Brain comes with it too (B3): the "Answer from" chips are built from
- * the service's `GET /experts`, or are the full set when the service cannot say.
+ * the service's `GET /experts`, or are the full set when the service cannot say. So is whether
+ * it has product docs loaded, which alone decides whether the "Product docs" chip shows.
  */
 export default async function AskNarenPage() {
   const user = await requireUser('/ask-naren');
-  const [threads, experts] = await Promise.all([listThreads(db(), user.id), loadedExperts()]);
+  const [threads, loaded] = await Promise.all([listThreads(db(), user.id), loadedExperts()]);
   return (
     <AskNaren
       user={{ id: user.id, name: user.name }}
       initialThreads={threads.map(summaryJson)}
-      loadedExperts={experts}
+      loadedExperts={loaded.experts}
+      docsLoaded={loaded.docs}
     />
   );
 }

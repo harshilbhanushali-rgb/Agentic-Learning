@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import datetime
 import json
 import re
 import sys
@@ -44,7 +45,8 @@ import time
 import uuid
 from collections import Counter
 
-from ask_naren import answering, citations, experts, grounding, rendering, threads
+from ask_naren import (answering, citations, experts, grounding, product_docs, rendering,
+                       threads)
 from ask_naren.retrieval import Match, RetrievalPool
 from shared.gateway import GatewayReplyNotJSON
 
@@ -82,6 +84,58 @@ SEARCH_FOR_THE_WHY = False
 #: label (pair 1795 is filed under a craigslist situation), and the header claimed a ranking the
 #: interleaved list does not have. ON also drops that label and that claim. OFF until measured.
 WRITER_STATES_THE_WHY = False
+
+#: Product facts age; how a client was handled does not (exec feedback via Vignesh, 2026-12-16:
+#: "no 2025 data for AI products", answered by keeping every call). ON does two things, both
+#: decided in code: recent calls rank first among near-equal matches (RECENT_BONUS), and the
+#: response lists the older AI-product calls an answer used so the card can say so
+#: (`older_calls`). Writer rules were tried first and dropped (golden runs 2026-12-17/18): one to
+#: date old facts was ignored (0 of 73 answers dated an older call), and one banning prices from
+#: calls also blocked current ones (a per-credit price from an August 2026 call). OFF is exactly
+#: the behaviour before this existed.
+CURRENT_FACTS = True
+#: A call is "recent" when it is at most this old; an undated call is never recent.
+RECENT_DAYS = 365
+#: Added to a recent call's cosine when ranking a search's matches. Small on purpose: it breaks
+#: near-ties toward the newer call and does not let a weak recent match beat a clearly better one.
+RECENT_BONUS = 0.01
+#: Whose older calls the card warns about: the AI-product experts the exec feedback is about.
+#: Naren's onboarding calls are nearly all older and are not flagged.
+AGE_NOTE_EXPERTS = ("prateek", "paul")
+
+
+def _today() -> datetime.date:
+    return datetime.date.today()
+
+
+def _is_recent(call: str) -> bool:
+    when = citations.call_date(call)
+    return when is not None and (_today() - when).days <= RECENT_DAYS
+
+
+def _recent_first(matches: list[Match], k: int) -> list[Match]:
+    """The k best of a search's matches once recent calls get RECENT_BONUS. Each Match keeps its
+    real cosine; only the order changes."""
+    scored = sorted(matches, key=lambda m: -(m.cosine + (RECENT_BONUS if _is_recent(
+        str(m.pair.get("call_filename", ""))) else 0.0)))
+    return scored[:k]
+
+
+def _older_calls(calls: list[str], expert_of_call: dict[str, str], label_for) -> list[dict]:
+    """The calls an answer used that are older than RECENT_DAYS (or undated) and belong to an
+    AI-product expert, for the card's note. Decided here, never by the writer."""
+    out, seen = [], set()
+    for call in calls:
+        if not call or call in seen or expert_of_call.get(call) not in AGE_NOTE_EXPERTS:
+            continue
+        seen.add(call)
+        if not _is_recent(call):
+            when = citations.call_date(call)
+            out.append({"label": label_for(call) or call, "call_filename": call,
+                        "date": when.isoformat() if when else None,
+                        "expert": expert_of_call[call]})
+    return out
+
 
 #: Nearest exchanges taken per search, and the cap on the merged list the writer sees. 20 is
 #: the shortlist the single-search path ships with (ADR 0014's update); several searches
@@ -423,8 +477,14 @@ async def gather_all(searches: list[str], pool: RetrievalPool, *, embed_query,
     started = time.perf_counter()
     vectors = await embed_query(searches)
     embedded = time.perf_counter()
-    ranked = await asyncio.gather(*(pool.topk(vectors[i], PER_SEARCH_K)
-                                    for i in range(len(searches))))
+    if CURRENT_FACTS:
+        # Twice as many from the store, then recent calls first among near-equal matches.
+        wide = await asyncio.gather(*(pool.topk(vectors[i], 2 * PER_SEARCH_K)
+                                      for i in range(len(searches))))
+        ranked = [_recent_first(found, PER_SEARCH_K) for found in wide]
+    else:
+        ranked = await asyncio.gather(*(pool.topk(vectors[i], PER_SEARCH_K)
+                                        for i in range(len(searches))))
     if not any(ranked):
         # The same infrastructure fault `answer_situation` raises on: the store and the pool
         # disagree about what exists. Not a decline -- see there.
@@ -814,8 +874,13 @@ async def write(message: str, turns, searches: list[str], matches: list[Match],
     doc_sources = grounding.from_doc_hits(docs)
     sources = sources + doc_sources
 
+    # A decline records the NEAREST candidate for calibration (answering._decline); with
+    # CURRENT_FACTS the list is recent-first, so pick it by cosine, not by position.
+    nearest = max(matches, key=lambda m: m.cosine) if matches else None
+    nearest_rank = (matches.index(nearest) + 1) if nearest is not None else 1
+
     def declined(reason: str) -> dict:
-        return answering._decline(reason, matches[0], 1, label_for, people)
+        return answering._decline(reason, nearest, nearest_rank, label_for, people)
 
     for attempt in range(answering.MAX_ATTEMPTS):
         left = _seconds_left(time_left)
@@ -894,13 +959,25 @@ async def write(message: str, turns, searches: list[str], matches: list[Match],
             on_docs = {"basis": ("calls_and_docs" if drew_calls and drew_docs
                                  else "docs" if drew_docs else "calls"),
                        "docs_used": docs_used}
+        on_age = {}
+        if CURRENT_FACTS:
+            expert_of_call = {str(p.get("call_filename", "")): experts.expert_of(
+                p.get("scenario_key")) for p in pairs}
+            for scenario_key, playbook in playbooks:
+                for src in grounding_sources([], [(scenario_key, playbook)])[0]:
+                    expert_of_call.setdefault(src.identifier, experts.expert_of(scenario_key))
+            used = [c["call_filename"] for c in drawn_from]
+            if citation.get("call_filename"):
+                used.insert(0, citation["call_filename"])
+            on_age = {"older_calls": _older_calls(used, expert_of_call, label_for)}
         return {"outcome": answering.ANSWERED,
                 "answer": payload["answer"].strip(),
                 "quote": payload["quote"].strip(),
                 "citation": citation,
                 **match,
                 "drawn_from": drawn_from,
-                **on_docs}
+                **on_docs,
+                **on_age}
     return declined(answering.GROUNDING_UNVERIFIED)
 
 
@@ -937,7 +1014,9 @@ async def respond(message: str, turns, pool: RetrievalPool, gateway, *, embed_qu
                   label_for=citations.resolve_label, playbook_for=None, scenarios_for=None,
                   time_left=None, docs=None) -> dict:
     """Answer one message by planning, gathering and writing. `turns` is already trimmed.
-    `docs` is the product-docs index (ADR 0020) or None, which is exactly the path before docs."""
+    `docs` is the product-docs index (ADR 0020) or None, which is exactly the path before docs.
+    A question the CSM asked calls only (`product_docs.choosing(False)`) takes that path too."""
+    docs = product_docs.for_this_question(docs)
     token = _REQUEST_ID.set(uuid.uuid4().hex[:8])
     started = time.perf_counter()
     _trace("start", turns=len(turns), message_chars=len(message))

@@ -193,7 +193,7 @@ def test_b3_get_experts_reports_the_roster_and_takes_no_slot():
             return await c.get("/experts")
     roster = [{"key": "naren", "name": "Naren", "exchanges": 7}]
     r = asyncio.run(get(api.build_app(answer, experts=roster)))
-    assert r.status_code == 200 and r.json() == {"experts": roster}
+    assert r.status_code == 200 and r.json() == {"experts": roster, "docs": False}
     r = asyncio.run(get(api.build_app(answer)))
     assert r.status_code == 404 and r.json() == {"status": "not_configured"}
 
