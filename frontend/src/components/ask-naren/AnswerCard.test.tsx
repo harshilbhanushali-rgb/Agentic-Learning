@@ -52,3 +52,25 @@ describe('AnswerCard with product docs (ADR 0020)', () => {
     expect(screen.getByText('AI Chatbot docs: WhatsApp')).toBeInTheDocument();
   });
 });
+
+describe('AnswerCard older-call note (CURRENT_FACTS)', () => {
+  const older = (date: string | null) => ({ label: 'L', call_filename: 'c.txt', date, expert: 'prateek' });
+
+  it('names the month of the oldest dated older call', () => {
+    render(<AnswerCard result={answer({ older_calls: [older('2025-09-12'), older('2025-03-01')] })} />);
+    expect(screen.getByRole('note')).toHaveTextContent(
+      'Uses a call from March 2025. Product details may have changed since, so check before sharing.');
+  });
+
+  it('says "an older call" when none carries a date', () => {
+    render(<AnswerCard result={answer({ older_calls: [older(null)] })} />);
+    expect(screen.getByRole('note')).toHaveTextContent('Uses an older call.');
+  });
+
+  it('shows no note when the list is empty or absent', () => {
+    render(<AnswerCard result={answer({ older_calls: [] })} />);
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+    render(<AnswerCard result={answer({})} />);
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+  });
+});

@@ -161,6 +161,9 @@ class Answered(_Open):
     docs_used: list[DocRef] | None = Field(
         default=None, description="Present only when product docs were searched: the docs "
                                   "pages the answer drew on, the quoted one first.")
+    older_calls: list[dict] | None = Field(
+        default=None, description="CURRENT_FACTS only: AI-product calls (Prateek's, Paul's) the "
+        "answer used that are over a year old or undated; the card says details may have changed.")
 
 
 class Declined(_Open):
