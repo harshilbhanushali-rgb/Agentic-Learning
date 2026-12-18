@@ -106,7 +106,7 @@ def test_an_unknown_step_is_a_400():
         async with _client(jobs) as c:
             return await c.post("/admin/setup/everything", headers=_auth())
     r = asyncio.run(go())
-    assert r.status_code == 400 and r.json()["steps"] == ["brain", "logins", "experts"]
+    assert r.status_code == 400 and r.json()["steps"] == ["brain", "logins", "experts", "docs"]
 
 
 def _finished(jobs, step):
@@ -324,3 +324,39 @@ def test_a_deployment_can_turn_on_only_the_experts_step():
     assert jobs.state["status"] == "idle"
     with pytest.raises(ValueError, match="unknown"):
         setup.SetupJobs(TOKEN, steps=("everything",))
+
+
+# -- docs (2026-12-18): product docs into a database that already holds a Brain ----------------
+
+def test_the_docs_step_is_offered_by_the_same_route():
+    assert "docs" in setup.STEPS and setup.RUNNERS["docs"] is setup.run_docs
+
+
+def test_a_docs_copy_needs_a_source_and_refuses_one_database_as_both(monkeypatch):
+    monkeypatch.setenv("POSTGRES_URL", "postgresql://a:b@h/db")
+    monkeypatch.delenv("ASK_NAREN_MIGRATE_URL", raising=False)
+    monkeypatch.delenv("ASK_NAREN_SETUP_BRAIN_FROM", raising=False)
+    with pytest.raises(CopyRefused, match="BRAIN_FROM"):
+        setup.run_docs(lambda line: None)
+    monkeypatch.setenv("ASK_NAREN_SETUP_BRAIN_FROM", "postgresql://svc:x@h/db")
+    with pytest.raises(CopyRefused, match="same database"):
+        setup.run_docs(lambda line: None)
+
+
+def test_the_docs_step_applies_only_the_docs_migration():
+    # Production is migrated already; anything else pending means this is not the database
+    # the step was written for, and applying it from here would be a surprise.
+    setup.require_only_docs_pending([])
+    setup.require_only_docs_pending(["brain/0004_cortex_chunks.sql"])
+    with pytest.raises(CopyRefused, match="0005_something.sql"):
+        setup.require_only_docs_pending(["brain/0004_cortex_chunks.sql", "brain/0005_something.sql"])
+
+
+def test_a_deployment_can_turn_on_only_the_docs_step():
+    jobs = setup.SetupJobs(TOKEN, steps=("docs",))
+
+    async def go():
+        async with _client(jobs) as c:
+            return (await c.post("/admin/setup/experts", headers=_auth()))
+    r = asyncio.run(go())
+    assert r.status_code == 400 and r.json()["steps"] == ["docs"]
